@@ -1016,8 +1016,8 @@ namespace GameProgrammingI_FinalProject
         {
             Vector2 c = this.Camp.Center;
 
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-100f, -245f)), -MathHelper.PiOver2));     // top gate - left position
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+100f, -245f)), -MathHelper.PiOver2));     // top gate - right position
+            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-100f, -245f)), -MathHelper.PiOver2));      // top gate - left position
+            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+100f, -245f)), -MathHelper.PiOver2));      // top gate - right position
 
             this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+245f, -100f)), 0f));                       // right gate - top position
             this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+245f, +100f)), 0f));                       // right gate - bottom position
