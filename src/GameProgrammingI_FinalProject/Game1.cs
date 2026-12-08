@@ -116,6 +116,11 @@ namespace GameProgrammingI_FinalProject
                     {
                         Exit();
                     }
+                    else if (_input.WasKeyPressed(Keys.T))
+                    {
+                        _world.Reset();                 // so the title screen shows a fresh camp, and Start begins a new run
+                        _state = GameState.Title;
+                    }
                     break;
             }
 

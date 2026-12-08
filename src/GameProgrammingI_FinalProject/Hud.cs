@@ -341,9 +341,10 @@ namespace GameProgrammingI_FinalProject
             Shapes.DrawRect(this.spriteBatch, this.pixel, new Rectangle(0, 0, viewport.Width, viewport.Height), Color.Black * 0.6f);
 
             this.DrawCenteredScaled("PAUSED", viewport, (viewport.Height / 2f) - 90f, Color.White, 2.5f);
-            this.DrawCentered("Esc / P: resume", viewport, (viewport.Height / 2f) + 10f, Color.White);
-            this.DrawCentered("R: restart", viewport, (viewport.Height / 2f) + 40f, Color.White);
-            this.DrawCentered("Q: quit", viewport, (viewport.Height / 2f) + 70f, Color.White);
+            this.DrawCentered("Esc / P: Resume Carnage", viewport, (viewport.Height / 2f) + 10f, Color.White);
+            this.DrawCentered("R: Restart Game", viewport, (viewport.Height / 2f) + 40f, Color.White);
+            this.DrawCentered("T: Return to Title", viewport, (viewport.Height / 2f) + 70f, Color.White);
+            this.DrawCentered("Q: Quit", viewport, (viewport.Height / 2f) + 100f, Color.White);
         }
     }
 }
