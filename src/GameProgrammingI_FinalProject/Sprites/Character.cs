@@ -140,6 +140,9 @@ namespace GameProgrammingI_FinalProject.Sprites
         private Vector2 restPoint;
         private bool isHunting;
         private bool huntsPlayer;
+        private readonly List<Vector2> path = new List<Vector2>();
+        private float repathTimer;
+        private bool contentLoaded;
 
 
         private Character(Game game, GameWorld world, Team team, Role role, short health, float turnRate, float radius, float speed, Color color) : base(game)
@@ -163,6 +166,8 @@ namespace GameProgrammingI_FinalProject.Sprites
             this.Radius = radius;
             this.Speed = speed;
             this.baseColor = color;
+
+            this.Visible = false;       // GameWorld draws every character together in one SpriteBatch
         }
 
 
@@ -279,7 +284,7 @@ namespace GameProgrammingI_FinalProject.Sprites
 
         private void EnsureLoaded()
         {
-            if (this.spriteBatch is null)
+            if (!this.contentLoaded)
             {
                 this.LoadContent();
             }
@@ -299,14 +304,15 @@ namespace GameProgrammingI_FinalProject.Sprites
 
         protected override void LoadContent()
         {
-            // Creates the SpriteBatch, loads the SpriteMarker texture, resets Origin and DrawColor.
-            base.LoadContent();
-
-            // Placeholder art: one shared circle texture, scaled to this character's size.
-            this.SpriteTexture = Shapes.Circle(this.GraphicsDevice);
-            this.Origin = new Vector2((Shapes.CircleSize / 2f), (Shapes.CircleSize / 2f));     // Location is the center
+            // Deliberately not calling base.LoadContent(): the library's version creates a private SpriteBatch
+            // (shader compile) and loads marker art, which a character no longer needs because GameWorld draws everyone
+            // in one batch. Doing that 50 times in a frame caused a freeze.
+            this.spriteTexture = Shapes.Circle(this.GraphicsDevice);        // the field, not the SpriteTexture property: its setter reads pixels back from the GPU
+            this.Origin = new Vector2((Shapes.CircleSize / 2f), (Shapes.CircleSize / 2f));
             this.Scale = ((this.Radius * 2f) / Shapes.CircleSize);
             this.DrawColor = this.baseColor;
+
+            this.contentLoaded = true;
         }
 
         protected override void Dispose(bool disposing)
@@ -321,8 +327,6 @@ namespace GameProgrammingI_FinalProject.Sprites
 
         public override void Update(GameTime gameTime)
         {
-            this.EnsureLoaded();
-
             float dt = (float)(gameTime.ElapsedGameTime.TotalSeconds);
 
             if (this.IsNormalStatus)
@@ -465,9 +469,11 @@ namespace GameProgrammingI_FinalProject.Sprites
             if (!target.IsNull)
             {
                 Vector2 toTarget = (target.Location - this.Location);
-                this.TurnToward((float)Math.Atan2(toTarget.Y, toTarget.X), dt);
+                Vector2 toSteer = (this.PathAim(target.Location, dt) - this.Location);
+                this.TurnToward((float)Math.Atan2(toSteer.Y, toSteer.X), dt);
 
-                bool touching = (toTarget.Length() <= (this.Radius + target.Radius + ContactReach));
+                bool inReach = (toTarget.Length() <= (this.Radius + target.Radius + ContactReach));
+                bool touching = (inReach && !this.World.IsWallBetween(this.Location, target.Location));
                 if (touching)
                 {
                     this.DealDamage(target, this.ContactDamagePerSecond * dt);
@@ -482,7 +488,7 @@ namespace GameProgrammingI_FinalProject.Sprites
             {
                 // nobody in sight yet: march on the player or the camp
                 Vector2 goal = (this.huntsPlayer && this.World.Player.IsNormalStatus) ? this.World.Player.Location : this.World.Camp.Center;
-                Vector2 toGoal = (goal - this.Location);
+                Vector2 toGoal = (this.PathAim(goal, dt) - this.Location);
 
                 this.TurnToward((float)Math.Atan2(toGoal.Y, toGoal.X), dt);
                 speed = this.Speed;
@@ -550,8 +556,7 @@ namespace GameProgrammingI_FinalProject.Sprites
                 return;         // nobody left to follow
             }
 
-            Vector2 toLeader = (leader.Location - this.Location);
-            float distance = toLeader.Length();
+            float distance = Vector2.Distance(this.Location, leader.Location);
 
             // two thresholds so they don't jitter at the edge of the follow distance
             if (distance > FollowResumeDistance)
@@ -563,14 +568,16 @@ namespace GameProgrammingI_FinalProject.Sprites
                 this.isWalking = false;
             }
 
-            if (distance > 0.001f)
+            // head for the leader, or for an open door if a wall is in the way
+            Vector2 toSteer = (this.PathAim(leader.Location, dt) - this.Location);
+            if (toSteer.LengthSquared() > 0.001f)
             {
-                this.TurnToward((float)Math.Atan2(toLeader.Y, toLeader.X), dt);
+                this.TurnToward((float)Math.Atan2(toSteer.Y, toSteer.X), dt);
             }
 
-            if (this.isWalking)
+            if (this.isWalking && toSteer.LengthSquared() > 0.001f)
             {
-                this.Direction = (toLeader / distance);
+                this.Direction = Vector2.Normalize(toSteer);
                 this.Location += (this.Direction * this.Speed * dt);
 
                 this.ClampToWorld();
@@ -612,6 +619,34 @@ namespace GameProgrammingI_FinalProject.Sprites
 
 
         // movement helpers
+        /// <summary>
+        /// The point to steer toward to reach a goal: the goal itself when nothing is in the way,
+        /// otherwise the next waypoint of a route around the buildings.
+        /// </summary>
+        private Vector2 PathAim(Vector2 goal, float dt)
+        {
+            if (!this.World.IsWallBetween(this.Location, goal))
+            {
+                this.path.Clear();
+                this.repathTimer = 0f;
+                return goal;
+            }
+
+            this.repathTimer -= dt;
+            if (this.repathTimer <= 0f)
+            {
+                this.World.Nav.FindPath(this.Location, goal, this.path);
+                this.repathTimer = 0.4f + (float)(this.World.Random.NextDouble() * 0.3);    // staggered so mobs don't all plan on the same frame
+            }
+
+            while (this.path.Count > 0 && Vector2.Distance(this.Location, this.path[0]) < 20f)
+            {
+                this.path.RemoveAt(0);
+            }
+
+            return ((this.path.Count > 0) ? this.path[0] : goal);
+        }
+
         private void TurnToward(float targetAngle, float dt)
         {
             float difference = MathHelper.WrapAngle(targetAngle - this.FacingAngle);
@@ -692,6 +727,12 @@ namespace GameProgrammingI_FinalProject.Sprites
         // drawing
         public override void Draw(SpriteBatch sb)
         {
+            // characters spawned mid-frame get drawn before their first Update, so make sure they're loaded
+            if (!this.contentLoaded)
+            {
+                this.LoadContent();
+            }
+
             // the circle body (and the sprite markers, if ShowMarkers is on)
             base.Draw(sb);
 
@@ -765,18 +806,6 @@ namespace GameProgrammingI_FinalProject.Sprites
             Vector2 origin = new Vector2(Shapes.CircleSize / 2f, Shapes.CircleSize / 2f);
 
             sb.Draw(disc, center, null, color, 0f, origin, diameter / Shapes.CircleSize, SpriteEffects.None, 0f);
-        }
-
-        public override void Draw(GameTime gameTime)
-        {
-            // Same as DrawableSprite.Draw but through the camera. Don't call base.Draw:
-            // it would draw the character a second time, without the camera.
-
-            this.spriteBatch.Begin(transformMatrix: this.World.Camera.Transform);
-
-            this.Draw(this.spriteBatch);
-
-            this.spriteBatch.End();
         }
 
         /// <summary>Makes a zombie march across the map even with nobody in sight. Used for the final holdout.</summary>

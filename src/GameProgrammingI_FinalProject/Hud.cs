@@ -22,6 +22,8 @@ namespace GameProgrammingI_FinalProject
         private const float WaypointMargin = 60f;       // how far in from the screen edge the arrows sit
         private const float PixelsPerMeter = 16f;       // only used for the distance readout
 
+        public GameState State { get; set; } = GameState.Title;
+
         public Hud(Game game, GameWorld world) : base(game)
         {
             this.world = world;
@@ -42,6 +44,14 @@ namespace GameProgrammingI_FinalProject
             Viewport viewport = this.GraphicsDevice.Viewport;
 
             this.spriteBatch.Begin();
+
+            if (this.State == GameState.Title)
+            {
+                this.DrawTitleScreen(gameTime, viewport);
+                this.spriteBatch.End();
+                base.Draw(gameTime);
+                return;
+            }
 
             this.DrawWaypoints(gameTime, viewport);
 
@@ -68,7 +78,7 @@ namespace GameProgrammingI_FinalProject
                 TimeSpan left = TimeSpan.FromSeconds(Math.Ceiling(this.world.TimeLeft));
 
                 Color timerColor = Color.White;
-                if      (this.world.TimeLeft <= 30f) { timerColor = Color.Red; }
+                if (this.world.TimeLeft <= 30f) { timerColor = Color.Red; }
                 else if (this.world.TimeLeft <= 60f) { timerColor = Color.Orange; }
                 else if (this.world.TimeLeft <= 90f) { timerColor = Color.Yellow; }
 
@@ -76,10 +86,10 @@ namespace GameProgrammingI_FinalProject
 
                 if (this.world.HoldoutActive)
                 {
-                    string message = 
+                    string message =
                     (
-                        (this.world.Camp.Contains(this.world.Player.Location)) 
-                        ? ("FINAL HOLDOUT: Survive!") 
+                        (this.world.Camp.Contains(this.world.Player.Location))
+                        ? ("FINAL HOLDOUT: Survive!")
                         : ("FINAL HOLDOUT: Get to the camp!")
                     );
 
@@ -95,17 +105,17 @@ namespace GameProgrammingI_FinalProject
 
             Shapes.DrawRect
             (
-                this.spriteBatch, this.pixel, 
-                new Rectangle(bar.X, bar.Y, (int)(bar.Width * ratio), bar.Height), 
+                this.spriteBatch, this.pixel,
+                new Rectangle(bar.X, bar.Y, (int)(bar.Width * ratio), bar.Height),
                 Color.Lerp(Color.Red, Color.LimeGreen, ratio)
             );
-            
+
             this.spriteBatch.DrawString(this.font, "HP", new Vector2(bar.Right + 8, bar.Y), Color.White);
 
             // controls hint
             this.spriteBatch.DrawString
             (
-                this.font, "WASD: move   Mouse: aim   Hold LMB: shoot   Esc: quit   ~: debug",
+                this.font, "WASD: move   Mouse: aim   Hold LMB: shoot   Esc: pause   ~: debug",
                 new Vector2(16f, viewport.Height - 56f), (Color.White * 0.6f)
             );
 
@@ -133,6 +143,11 @@ namespace GameProgrammingI_FinalProject
                 this.DrawResults(viewport);
             }
 
+            if (this.State == GameState.Paused)
+            {
+                this.DrawPauseScreen(viewport);
+            }
+
             this.spriteBatch.End();
 
             base.Draw(gameTime);
@@ -157,9 +172,9 @@ namespace GameProgrammingI_FinalProject
                 this.DrawWaypoint(gameTime, viewport, building.Center, ((building.Bounds.Height / 2f) + 30f), "Building", BuildingWaypointColor);
             }
 
-            if 
+            if
             (
-                (this.world.SurvivorsFollowing > 0) 
+                (this.world.SurvivorsFollowing > 0)
                 || ((this.world.HoldoutActive) && (!this.world.Camp.Contains(this.world.Player.Location)))
             )
             {
@@ -219,11 +234,11 @@ namespace GameProgrammingI_FinalProject
             Vector2 barbB = (tip - (Vector2.Transform(direction, Matrix.CreateRotationZ(-0.55f)) * size));
 
             // a dark outline first so the arrow reads against any background
-            Shapes.DrawLine(this.spriteBatch, this.pixel, tail, tip,  Color.Black * 0.6f, 7f);
+            Shapes.DrawLine(this.spriteBatch, this.pixel, tail, tip, Color.Black * 0.6f, 7f);
             Shapes.DrawLine(this.spriteBatch, this.pixel, tip, barbA, Color.Black * 0.6f, 7f);
             Shapes.DrawLine(this.spriteBatch, this.pixel, tip, barbB, Color.Black * 0.6f, 7f);
 
-            Shapes.DrawLine(this.spriteBatch, this.pixel, tail, tip,  color, 4f);
+            Shapes.DrawLine(this.spriteBatch, this.pixel, tail, tip, color, 4f);
             Shapes.DrawLine(this.spriteBatch, this.pixel, tip, barbA, color, 4f);
             Shapes.DrawLine(this.spriteBatch, this.pixel, tip, barbB, color, 4f);
         }
@@ -274,7 +289,61 @@ namespace GameProgrammingI_FinalProject
 
             this.DrawCentered(string.Format("Mission time: {0:00}:{1:00}", (int)time.TotalMinutes, time.Seconds), viewport, (y + 180f), Color.White);
 
-            this.DrawCentered("Press R to restart", viewport, (y + 250f), Color.Gold);
+            this.DrawCentered("R: restart      Q: quit", viewport, y + 250f, Color.Gold);
+        }
+
+        // menus
+        private void DrawCenteredScaled(string text, Viewport viewport, float y, Color color, float scale)
+        {
+            Vector2 size = (this.font.MeasureString(text) * scale);
+            Vector2 position = new Vector2((viewport.Width - size.X) / 2f, y);
+
+            this.spriteBatch.DrawString(this.font, text, position, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        }
+
+        private void DrawTitleScreen(GameTime gameTime, Viewport viewport)
+        {
+            // the camp stays visible behind a dark wash
+            Shapes.DrawRect(this.spriteBatch, this.pixel, new Rectangle(0, 0, viewport.Width, viewport.Height), Color.Black * 0.75f);
+
+            this.DrawCenteredScaled("Zombie Outbreak Response Team", viewport, 70f, Color.LimeGreen, 2.6f);
+            this.DrawCentered("Find the survivors. Bring them to the camp. Be there when the helicopter leaves.", viewport, 160f, Color.White);
+
+            float y = 230f;
+            string[] controls =
+            [
+                "WASD / Arrow keys  -  Move",
+                "Mouse  -  Aim (the gun turns toward the cursor at a fixed speed)",
+                "Hold Left Click  -  Shoot",
+                "Hold E at a boarded door  -  Open it and see what's inside",
+                "Esc / P  -  Pause"
+            ];
+
+            foreach (string line in controls)
+            {
+                this.DrawCentered(line, viewport, y, Color.White);
+                y += 30f;
+            }
+
+            this.DrawCentered("Survivors follow you. Lead them into the fenced camp to rescue them.", viewport, y + 20f, Color.Gold);
+            this.DrawCentered("When 1 minute is left (or every survivor is found), the horde arrives. Hold out!", viewport, y + 50f, Color.OrangeRed);
+
+            // blinking prompt
+            if (((int)(gameTime.TotalGameTime.TotalSeconds * 2.0) % 2) == 0)
+            {
+                this.DrawCenteredScaled("Press ENTER to start", viewport, viewport.Height - 130f, Color.White, 1.5f);
+            }
+            this.DrawCentered("Q: quit", viewport, viewport.Height - 70f, Color.White * 0.6f);
+        }
+
+        private void DrawPauseScreen(Viewport viewport)
+        {
+            Shapes.DrawRect(this.spriteBatch, this.pixel, new Rectangle(0, 0, viewport.Width, viewport.Height), Color.Black * 0.6f);
+
+            this.DrawCenteredScaled("PAUSED", viewport, (viewport.Height / 2f) - 90f, Color.White, 2.5f);
+            this.DrawCentered("Esc / P: resume", viewport, (viewport.Height / 2f) + 10f, Color.White);
+            this.DrawCentered("R: restart", viewport, (viewport.Height / 2f) + 40f, Color.White);
+            this.DrawCentered("Q: quit", viewport, (viewport.Height / 2f) + 70f, Color.White);
         }
     }
 }

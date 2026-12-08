@@ -111,6 +111,7 @@ namespace GameProgrammingI_FinalProject
         public Rectangle Bounds => new Rectangle(0, 0, MapWidth, MapHeight);
         public Camp Camp { get; } = new Camp(new Point(MapWidth / 2, MapHeight / 2));
         public Camera Camera { get; private set; }
+        public NavGrid Nav { get; private set; }
         public bool IsGameOver => (this.Result != MissionResult.InProgress);
 
         public bool HoldoutActive => ((this.holdoutStarted) && (!this.IsGameOver));
@@ -264,6 +265,7 @@ namespace GameProgrammingI_FinalProject
 
             Viewport viewport = this.GraphicsDevice.Viewport;
             this.Camera = new Camera(new Point(viewport.Width, viewport.Height), this.Bounds);
+            this.Nav = new NavGrid(MapWidth, MapHeight);
 
             this.input = this.Game.Services.GetService<IInputHandler>();
 
@@ -596,6 +598,14 @@ namespace GameProgrammingI_FinalProject
                         b.Location += (normal * overlap);
                     }
                 }
+
+                foreach (Character character in this.Characters)
+                {
+                    if (character.IsNormalStatus)
+                    {
+                        this.PushOutOfWalls(character);
+                    }
+                }
             }
         }
 
@@ -607,7 +617,10 @@ namespace GameProgrammingI_FinalProject
 
                 if (character.IsZombieRole && character.IsDeadStatus)
                 {
-                    this.Kills++;
+                    if (character.LastAttacker == this.Player)
+                    {
+                        this.Kills++;       // only zombies you finished off; soldier kills don't count
+                    }
                     this.Remove(character);
                 }
             }
@@ -686,6 +699,20 @@ namespace GameProgrammingI_FinalProject
             {
                 Color color = Color.Yellow * (tracer.TimeLeft / TracerLifetime);
                 Shapes.DrawLine(this.spriteBatch, this.pixel, tracer.Start, tracer.End, color, 3f);
+            }
+
+            // characters, back to front: zombies, then friendlies, then the player on top
+            foreach (Character character in this.Characters)
+            {
+                if (character.IsZombieRole) { character.Draw(this.spriteBatch); }
+            }
+            foreach (Character character in this.Characters)
+            {
+                if (character.IsSurvivorRole || character.IsSoldierRole) { character.Draw(this.spriteBatch); }
+            }
+            foreach (Character character in this.Characters)
+            {
+                if (character.IsPlayerRole) { character.Draw(this.spriteBatch); }
             }
 
             this.spriteBatch.End();
@@ -768,6 +795,8 @@ namespace GameProgrammingI_FinalProject
 
                 planIndex++;
             }
+
+            this.Nav.Rebuild(this.Buildings);
         }
 
         private bool IsNearBuilding(Vector2 location)
@@ -919,6 +948,7 @@ namespace GameProgrammingI_FinalProject
                 if (this.SearchProgress >= 1f)
                 {
                     nearest.OpenDoor();
+                    this.Nav.Rebuild(this.Buildings);       // the open door is now a gap
                     this.FinishSearch(nearest);     // the door is open: reveal what's inside
                     this.DoorTarget = null;
                     this.SearchProgress = 0f;
@@ -1145,6 +1175,80 @@ namespace GameProgrammingI_FinalProject
             }
 
             return false;
+        }
+
+        private static Rectangle SegmentBox(Vector2 a, Vector2 b)
+        {
+            return new Rectangle((int)Math.Min(a.X, b.X), (int)Math.Min(a.Y, b.Y), (int)Math.Abs(b.X - a.X) + 1, (int)Math.Abs(b.Y - a.Y) + 1);
+        }
+
+        /// <summary>True if any building wall (or closed door) crosses the straight line between two points.</summary>
+        public bool IsWallBetween(Vector2 from, Vector2 to)
+        {
+            Vector2 delta = (to - from);
+            float length = delta.Length();
+            if (length < 0.001f)
+            {
+                return false;
+            }
+
+            Vector2 direction = (delta / length);
+            Rectangle box = SegmentBox(from, to);
+
+            foreach (Building building in this.Buildings)
+            {
+                if (!box.Intersects(building.Bounds))
+                {
+                    continue;
+                }
+
+                foreach (Rectangle wall in building.Walls)
+                {
+                    float distance;
+                    if (RayHitsRect(from, direction, wall, out distance) && distance < length)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Where a mover should head to reach a target: the target itself, or the door of an open
+        /// building if that building's walls are in the way (target inside it, or the mover is).
+        /// </summary>
+        public Vector2 SteerPoint(Vector2 from, Vector2 to)
+        {
+            Vector2 delta = (to - from);
+            float length = delta.Length();
+            if (length < 0.001f)
+            {
+                return to;
+            }
+
+            Vector2 direction = (delta / length);
+            Rectangle box = SegmentBox(from, to);
+
+            foreach (Building building in this.Buildings)
+            {
+                if (!building.DoorOpen || !box.Intersects(building.Bounds))
+                {
+                    continue;
+                }
+
+                foreach (Rectangle wall in building.Walls)
+                {
+                    float distance;
+                    if (RayHitsRect(from, direction, wall, out distance) && distance < length)
+                    {
+                        return building.DoorCenter;
+                    }
+                }
+            }
+
+            return to;
         }
     }
 }

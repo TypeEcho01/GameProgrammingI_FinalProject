@@ -5,6 +5,13 @@ using Microsoft.Xna.Framework.Input;
 
 namespace GameProgrammingI_FinalProject
 {
+    public enum GameState
+    {
+        Title,
+        Playing,
+        Paused
+    }
+
     public class Game1 : Game
     {
         private GraphicsDeviceManager _graphics;
@@ -15,6 +22,7 @@ namespace GameProgrammingI_FinalProject
 
         private GameWorld _world;
         private Hud _hud;
+        private GameState _state = GameState.Title;
 
         public Game1()
         {
@@ -51,14 +59,67 @@ namespace GameProgrammingI_FinalProject
 
         protected override void Update(GameTime gameTime)
         {
-            // updates every component: input, world, characters
-            base.Update(gameTime);
+            // Only the Playing state runs the simulation (all the components). Otherwise everything just
+            // freezes and we keep the input fresh so the menu keys still work.
+            if (_state == GameState.Playing)
+            {
+                base.Update(gameTime);
+            }
+            else
+            {
+                _input.Update(gameTime);
+            }
 
-            if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed || _input.KeyboardState.IsKeyDown(Keys.Escape))
-                Exit();
+            switch (_state)
+            {
+                case GameState.Title:
+                    if (_input.WasKeyPressed(Keys.Enter) || _input.WasKeyPressed(Keys.Space))
+                    {
+                        _state = GameState.Playing;
+                    }
+                    else if (_input.WasKeyPressed(Keys.Q) || _input.WasKeyPressed(Keys.Escape))
+                    {
+                        Exit();
+                    }
+                    break;
 
-            if (_world.IsGameOver && _input.WasKeyPressed(Keys.R))
-                _world.Reset();
+                case GameState.Playing:
+                    if (_world.IsGameOver)
+                    {
+                        // results screen
+                        if (_input.WasKeyPressed(Keys.R))
+                        {
+                            _world.Reset();
+                        }
+                        else if (_input.WasKeyPressed(Keys.Q) || _input.WasKeyPressed(Keys.Escape))
+                        {
+                            Exit();
+                        }
+                    }
+                    else if (_input.WasKeyPressed(Keys.Escape) || _input.WasKeyPressed(Keys.P) || !IsActive)
+                    {
+                        _state = GameState.Paused;
+                    }
+                    break;
+
+                case GameState.Paused:
+                    if (_input.WasKeyPressed(Keys.Escape) || _input.WasKeyPressed(Keys.P))
+                    {
+                        _state = GameState.Playing;
+                    }
+                    else if (_input.WasKeyPressed(Keys.R))
+                    {
+                        _world.Reset();
+                        _state = GameState.Playing;
+                    }
+                    else if (_input.WasKeyPressed(Keys.Q))
+                    {
+                        Exit();
+                    }
+                    break;
+            }
+
+            _hud.State = _state;
 
             // debug info, visible with the ~ key
             _console.Log("Player HP", _world.Player.Health.ToString("0"));
