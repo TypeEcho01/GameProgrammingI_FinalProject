@@ -38,6 +38,13 @@ namespace GameProgrammingI_FinalProject.Sprites
         Soldier
     }
 
+    public enum ZombieType
+    {
+        Normal,
+        Runner,
+        Brute
+    }
+
     /// <summary>
     /// Every character in the game (the player, zombies, later survivors) is a plain Character.
     /// What a character *is* comes from its Team and Role tags, and what it does each frame
@@ -181,20 +188,46 @@ namespace GameProgrammingI_FinalProject.Sprites
         }
 
         // The optional parameters make other zombie types (big/slow, small/fast) a one-line addition later.
-        public static Character NewZombie(Game game, GameWorld world, Vector2 location, short health = 50, float speed = 90f, float radius = 14f)
+        // speedMultiplier lets the final holdout vary speeds a little within each type
+        public static Character NewZombie(Game game, GameWorld world, Vector2 location, ZombieType type = ZombieType.Normal, float speedMultiplier = 1f)
         {
+            short health;
+            float speed;
+            float radius;
+            float damagePerSecond;
+            float turnDegrees;
+            Color color;
+
+            switch (type)
+            {
+                case ZombieType.Runner:
+                    health = 25; speed = 150f; radius = 10f; damagePerSecond = 12f; turnDegrees = 260f;
+                    color = new Color(190, 205, 70);
+                    break;
+
+                case ZombieType.Brute:
+                    health = 150; speed = 60f; radius = 22f; damagePerSecond = 40f; turnDegrees = 140f;
+                    color = new Color(45, 110, 100);
+                    break;
+
+                default:
+                    health = 50; speed = 90f; radius = 14f; damagePerSecond = 20f; turnDegrees = 200f;
+                    color = new Color(90, 170, 70);
+                    break;
+            }
+
             Character zombie = new Character
             (
                 game, world, Team.Zombies, Role.Zombie,
                 health: health,
-                turnRate: MathHelper.ToRadians(200f),
+                turnRate: MathHelper.ToRadians(turnDegrees),
                 radius: radius,
-                speed: speed,
-                color: new Color(90, 170, 70)
+                speed: speed * speedMultiplier,
+                color: color
             );
 
             zombie.Location = location;
-            zombie.ContactDamagePerSecond = 20f;
+            zombie.ContactDamagePerSecond = damagePerSecond;
             zombie.SightRange = 450f;
             zombie.FacingAngle = (float)((world.Random.NextDouble() * MathHelper.TwoPi) - MathHelper.Pi);
             zombie.DrawOrder = 10;
@@ -711,7 +744,7 @@ namespace GameProgrammingI_FinalProject.Sprites
                     break;
 
                 case Role.Zombie:
-                    this.DrawDisc(sb, this.Location, this.Radius * 0.8f, new Color(50, 110, 45));
+                    this.DrawDisc(sb, this.Location, this.Radius * 0.8f, Color.Lerp(this.baseColor, Color.Black, 0.35f));
 
                     // two arms reaching out in front
                     float armDistance = (this.Radius * 0.85f);
@@ -720,7 +753,7 @@ namespace GameProgrammingI_FinalProject.Sprites
                     {
                         float angle = (this.FacingAngle + offset);
                         Vector2 hand = this.Location + (new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * armDistance);
-                        this.DrawDisc(sb, hand, armSize, new Color(120, 190, 95));
+                        this.DrawDisc(sb, hand, armSize, Color.Lerp(this.baseColor, Color.White, 0.25f));
                     }
                     break;
             }

@@ -325,6 +325,15 @@ namespace GameProgrammingI_FinalProject
             character.Dispose();
         }
 
+        private ZombieType RollZombieType()
+        {
+            double roll = this.Random.NextDouble();
+
+            if (roll < 0.20) { return ZombieType.Runner; }
+            if (roll < 0.35) { return ZombieType.Brute; }
+            return ZombieType.Normal;
+        }
+
         private void SpawnZombie()
         {
             Rectangle bounds = this.Bounds;
@@ -344,7 +353,7 @@ namespace GameProgrammingI_FinalProject
                     && (!this.IsInCamp(location))
                 )
                 {
-                    this.Add(Character.NewZombie(this.Game, this, location));
+                    this.Add(Character.NewZombie(this.Game, this, location, this.RollZombieType()));
                     return;
                 }
             }
@@ -949,7 +958,7 @@ namespace GameProgrammingI_FinalProject
                 case SearchOutcome.Zombies:
                     for (int i = 0; i < building.GroupSize; i++)
                     {
-                        this.Add(Character.NewZombie(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize)));
+                        this.Add(Character.NewZombie(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize), this.RollZombieType()));
                     }
                     this.ShowNotice("Zombies!", Color.Red);
                     break;
@@ -1128,8 +1137,8 @@ namespace GameProgrammingI_FinalProject
                     continue;       // the ring runs off the map at the top and bottom: try another angle
                 }
 
-                float speed = 90f + (float)(this.Random.NextDouble() * 35f);      // varied, so they arrive in a stream, not a wall
-                Character zombie = Character.NewZombie(this.Game, this, location, speed: speed);
+                float speedMultiplier = (0.9f + (float)(this.Random.NextDouble() * 0.4f));       // varied, so they arrive in a stream, not a wall
+                Character zombie = Character.NewZombie(this.Game, this, location, this.RollZombieType(), speedMultiplier);
                 zombie.StartHunting(this.Random.Next(2) == 0);
                 this.Add(zombie);
                 return true;
