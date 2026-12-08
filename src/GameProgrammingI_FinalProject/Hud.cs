@@ -289,7 +289,7 @@ namespace GameProgrammingI_FinalProject
 
             this.DrawCentered(string.Format("Mission time: {0:00}:{1:00}", (int)time.TotalMinutes, time.Seconds), viewport, (y + 180f), Color.White);
 
-            this.DrawCentered("R: restart      Q: quit", viewport, y + 250f, Color.Gold);
+            this.DrawCentered("R: Restart Game      T: Return to Title        Q: Quit", viewport, y + 250f, Color.Gold);
         }
 
         // menus

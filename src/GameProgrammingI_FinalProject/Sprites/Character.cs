@@ -53,6 +53,14 @@ namespace GameProgrammingI_FinalProject.Sprites
     public class Character : DrawableSprite
     {
         // static
+        public static readonly Color[] SurvivorColors = 
+        [
+            new(60,46,40), new(75,57,50), new(141, 85, 36), new(198, 134, 66),
+            new(224, 172, 105), new(241, 194, 125), new(255, 219, 172), new(255,229,200)
+        ];
+
+        public static readonly Random Random = new Random();
+
         public static readonly CharacterStatus NoneStatus = CharacterStatus.None;
         public static readonly CharacterStatus NormalStatus = CharacterStatus.Normal;
         public static readonly CharacterStatus DeadStatus = CharacterStatus.Dead;
@@ -94,6 +102,7 @@ namespace GameProgrammingI_FinalProject.Sprites
         public Weapon Weapon { get; private set; }          // only the player gets one for now
         public float ContactDamagePerSecond { get; private set; }
         public float SightRange { get; private set; }
+        public Color Color { get; private set; }
 
 
         // accessors
@@ -166,6 +175,8 @@ namespace GameProgrammingI_FinalProject.Sprites
             this.Radius = radius;
             this.Speed = speed;
             this.baseColor = color;
+
+            this.Color = this.GetRoleColor();
 
             this.Visible = false;       // GameWorld draws every character together in one SpriteBatch
         }
@@ -723,6 +734,18 @@ namespace GameProgrammingI_FinalProject.Sprites
             this.Status = CharacterStatus.Dead;
         }
 
+        public Color GetRoleColor()
+        {
+            switch (this.Role)
+            {
+                case (Role.Survivor):
+                    return Character.SurvivorColors[Character.Random.Next(Character.SurvivorColors.Length)];
+
+                default:
+                    return Color.White;
+            }
+        }
+
 
         // drawing
         public override void Draw(SpriteBatch sb)
@@ -780,7 +803,7 @@ namespace GameProgrammingI_FinalProject.Sprites
                     this.DrawDisc
                     (
                         sb, this.Location, (this.Radius * 0.9f), 
-                        ((this.IsRescued) ? (new Color(170, 235, 245)) : (new Color(255, 236, 190)))
+                        this.Color
                     );
                     break;
 

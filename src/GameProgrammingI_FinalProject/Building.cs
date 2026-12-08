@@ -50,7 +50,6 @@ namespace GameProgrammingI_FinalProject
         public bool Searched { get; set; }
 
         public Vector2 Center => new Vector2(this.Interior.Center.X, this.Interior.Center.Y);
-        public Vector2 DoorCenter => new Vector2(this.DoorRect.Center.X, this.DoorRect.Center.Y);
 
         public Building(Rectangle bounds, DoorSide door, SearchOutcome outcome, int groupSize)
         {

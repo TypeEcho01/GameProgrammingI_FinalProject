@@ -11,22 +11,6 @@ using Microsoft.Xna.Framework.Input;
 
 namespace GameProgrammingI_FinalProject
 {
-    public enum MissionResult
-    {
-        InProgress,
-        Failure,
-        Partial,
-        Success,
-        FullSuccess
-    }
-
-    public enum PlayerFate
-    {
-        Escaped,
-        LeftBehind,
-        Died
-    }
-
     /// <summary>
     /// The result of a hitscan trace.
     /// </summary>
@@ -67,37 +51,18 @@ namespace GameProgrammingI_FinalProject
         public const int MapWidth = 4000;
         public const int MapHeight = 3000;
 
-        private const float DoorReach = 50f;            // how close the player must be to a door to open it
-        private const float SearchTime = 3f;            // seconds holding E to open a door
-
-        private const float TimeLimit = (60f * 6);           // seconds until the evac leaves (6:00)
-        private const float HoldoutTime = 60f;              // the final holdout starts when this many seconds are left
         private const int HoldoutZombies = 50;              // size of the first wave
         private const float HoldoutSpawnInterval = 0.8f;    // seconds between extra zombies during the holdout
         private const int HoldoutMaxZombies = 180;
 
-
-        private struct OutcomeRule
-        {
-            public int Count;           // how many buildings are guaranteed to have this outcome
-            public int MinGroup;        // group size is rolled between these (inclusive)
-            public int MaxGroup;
-
-            public OutcomeRule(int count, int minGroup, int maxGroup)
-            {
-                this.Count = count;
-                this.MinGroup = minGroup;
-                this.MaxGroup = maxGroup;
-            }
-        }
-
-        // The number of buildings is the sum of the Count column.
-        private static readonly Dictionary<SearchOutcome, OutcomeRule> OutcomeRules = new()
-        {
-            { SearchOutcome.Nothing,   new OutcomeRule(6, 0, 0) },
-            { SearchOutcome.Survivors, new OutcomeRule(8, 1, 3) },
-            { SearchOutcome.Zombies,   new OutcomeRule(6, 2, 5) },
-        };
+        // the mission rules live in MissionManager; these forward so the HUD and Game1 don't need to know
+        public MissionManager Mission { get; }
+        public MissionResult Result => this.Mission.Result;
+        public PlayerFate Fate => this.Mission.Fate;
+        public float ElapsedTime => this.Mission.ElapsedTime;
+        public float TimeLeft => this.Mission.TimeLeft;
+        public bool IsGameOver => this.Mission.IsOver;
+        public bool HoldoutActive => this.Mission.HoldoutActive;
 
 
         public readonly List<Character> Characters = new List<Character>();
@@ -106,31 +71,26 @@ namespace GameProgrammingI_FinalProject
         public Character Player { get; private set; }
 
         public int Kills { get; private set; }
-        public float ElapsedTime { get; private set; }
 
         public Rectangle Bounds => new Rectangle(0, 0, MapWidth, MapHeight);
         public Camp Camp { get; } = new Camp(new Point(MapWidth / 2, MapHeight / 2));
         public Camera Camera { get; private set; }
-        public NavGrid Nav { get; private set; }
-        public bool IsGameOver => (this.Result != MissionResult.InProgress);
 
-        public bool HoldoutActive => ((this.holdoutStarted) && (!this.IsGameOver));
+        // everything about buildings and doors lives in BuildingManager; these forward so the HUD and Character don't need to know
+        public BuildingManager Buildings { get; }
+        public NavGrid Nav => this.Buildings.Nav;
+        public Building DoorTarget => this.Buildings.DoorTarget;
+        public float SearchProgress => this.Buildings.SearchProgress;
+        public int TotalSurvivors => this.Buildings.TotalSurvivors;
+        public int BuildingCount => this.Buildings.Count;
+        public int BuildingsSearched => this.Buildings.SearchedCount;
 
-        public readonly List<Building> Buildings = new List<Building>();
-
-        public Building DoorTarget { get; private set; }    // closed door the player is close enough to open, or null
         public Color NoticeColor { get; private set; } = Color.White;
-        public float SearchProgress { get; private set; }   // 0 to 1
 
-        public int TotalSurvivors { get; private set; }
         public int SurvivorsFound { get; private set; }
 
         public string Notice { get; private set; } = "";
         public float NoticeTimer { get; private set; }
-
-        public MissionResult Result { get; private set; } = MissionResult.InProgress;
-        public PlayerFate Fate { get; private set; }
-        public float TimeLeft => Math.Max(0f, this.evacAt - this.ElapsedTime);
 
         private IInputHandler input;
 
@@ -142,24 +102,6 @@ namespace GameProgrammingI_FinalProject
                 foreach (Character character in this.Characters)
                 {
                     if (character.IsZombieRole && character.IsNormalStatus)
-                    {
-                        count++;
-                    }
-                }
-                return count;
-            }
-        }
-
-        public int BuildingCount => this.Buildings.Count;
-
-        public int BuildingsSearched
-        {
-            get
-            {
-                int count = 0;
-                foreach (Building building in this.Buildings)
-                {
-                    if (building.Searched)
                     {
                         count++;
                     }
@@ -244,11 +186,6 @@ namespace GameProgrammingI_FinalProject
 
         private int rescuedSeen;
 
-        private float evacAt = TimeLimit;
-        private bool evacCalledEarly;
-
-        private bool holdoutStarted;
-
 
         public GameWorld(Game game) : base(game)
         {
@@ -256,6 +193,12 @@ namespace GameProgrammingI_FinalProject
 
             this.UpdateOrder = -50;     // after input, before the characters move
             this.DrawOrder = 0;         // under the characters
+
+            this.Mission = new MissionManager(this);
+            this.Mission.HoldoutBegan += this.StartHoldout;
+
+            this.Buildings = new BuildingManager(this.Random, this.Bounds);
+            this.Buildings.DoorOpened += this.OnDoorOpened;
         }
 
         protected override void LoadContent()
@@ -265,7 +208,6 @@ namespace GameProgrammingI_FinalProject
 
             Viewport viewport = this.GraphicsDevice.Viewport;
             this.Camera = new Camera(new Point(viewport.Width, viewport.Height), this.Bounds);
-            this.Nav = new NavGrid(MapWidth, MapHeight);
 
             this.input = this.Game.Services.GetService<IInputHandler>();
 
@@ -285,21 +227,19 @@ namespace GameProgrammingI_FinalProject
             }
             this.tracers.Clear();
 
-            this.SearchProgress = 0f;
             this.NoticeTimer = 0f;
-            this.GenerateBuildings();
+
+            Rectangle keepClear = this.Camp.Zone;
+            keepClear.Inflate(150, 150);        // no building touches the camp or its surroundings
+            this.Buildings.Generate(keepClear);
 
             this.SurvivorsFound = 0;
             this.survivorsDeadSeen = 0;
             this.rescuedSeen = 0;
 
-            this.Result = MissionResult.InProgress;
-            this.evacAt = TimeLimit;
-            this.evacCalledEarly = false;
-            this.holdoutStarted = false;
+            this.Mission.Reset();
 
             this.Kills = 0;
-            this.ElapsedTime = 0f;
             this.spawnTimer = SpawnInterval;
 
             this.Player = this.Add(Character.NewPlayer(this.Game, this, this.Camp.Center));
@@ -344,13 +284,13 @@ namespace GameProgrammingI_FinalProject
             {
                 Vector2 location = new Vector2
                 (
-                    x: this.Random.Next((bounds.Left + 20), (bounds.Right  - 20)),
-                    y: this.Random.Next((bounds.Top  + 20), (bounds.Bottom - 20))
+                    x: this.Random.Next((bounds.Left + 20), (bounds.Right - 20)),
+                    y: this.Random.Next((bounds.Top + 20), (bounds.Bottom - 20))
                 );
 
-                if 
+                if
                 (
-                    (Vector2.Distance(location, this.Player.Location) >= MinSpawnDistance )
+                    (Vector2.Distance(location, this.Player.Location) >= MinSpawnDistance)
                     && (!this.IsNearBuilding(location))
                     && (!this.IsInCamp(location))
                 )
@@ -430,21 +370,11 @@ namespace GameProgrammingI_FinalProject
                 }
             }
 
-            foreach (Building building in this.Buildings)
+            if (this.Buildings.RaycastWalls(origin, direction, best.Distance, out float wallDistance))
             {
-                foreach (Rectangle wall in building.Walls)
-                {
-                    if
-                    (
-                        (GameWorld.RayHitsRect(origin, direction, wall, out float wallDistance))
-                        && (wallDistance < best.Distance)
-                    )
-                    {
-                        best.Character = Character.Null;
-                        best.Distance = wallDistance;
-                        best.Point = origin + (direction * wallDistance);
-                    }
-                }
+                best.Character = Character.Null;
+                best.Distance = wallDistance;
+                best.Point = origin + (direction * wallDistance);
             }
 
             return best;
@@ -476,12 +406,10 @@ namespace GameProgrammingI_FinalProject
 
             if (!this.IsGameOver)
             {
-                this.ElapsedTime += dt;
-
                 this.spawnTimer -= dt;
                 if (this.spawnTimer <= 0f)
                 {
-                    if (this.holdoutStarted)
+                    if (this.Mission.HoldoutStarted)
                     {
                         this.spawnTimer = HoldoutSpawnInterval;
                         if (this.ZombieCount < HoldoutMaxZombies)
@@ -499,7 +427,7 @@ namespace GameProgrammingI_FinalProject
                     }
                 }
 
-                this.UpdateDoors(dt);
+                this.Buildings.Update(dt, this.Player.Location, this.Player.IsNormalStatus, this.input.KeyboardState.IsKeyDown(Keys.E));
 
                 if (this.NoticeTimer > 0f)
                 {
@@ -524,10 +452,7 @@ namespace GameProgrammingI_FinalProject
             }
             this.rescuedSeen = rescued;
 
-            if (!this.IsGameOver)
-            {
-                this.UpdateMission();
-            }
+            this.Mission.Update(dt);
 
             Viewport viewport = this.GraphicsDevice.Viewport;
             this.Camera.ViewSize = new Point(viewport.Width, viewport.Height);
@@ -646,35 +571,7 @@ namespace GameProgrammingI_FinalProject
             this.Camp.Draw(this.spriteBatch, this.pixel, Shapes.Circle(this.GraphicsDevice));
 
             // buildings: floor first, then walls
-            foreach (Building building in this.Buildings)
-            {
-                Color floor = 
-                (
-                    (building.Searched) 
-                    ? (new Color(38, 42, 48)) 
-                    : (new Color(62, 68, 80))
-                );
-
-                Shapes.DrawRect(this.spriteBatch, this.pixel, building.Interior, floor);
-
-                foreach (Rectangle wall in building.Walls)
-                {
-                    if (wall == building.DoorRect)
-                    {
-                        // closed door: boarded-up wood
-                        Shapes.DrawRect(this.spriteBatch, this.pixel, wall, new Color(139, 90, 43));
-
-                        Rectangle plank = (wall.Width > wall.Height)
-                            ? new Rectangle(wall.X, wall.Center.Y - 1, wall.Width, 2)
-                            : new Rectangle(wall.Center.X - 1, wall.Y, 2, wall.Height);
-                        Shapes.DrawRect(this.spriteBatch, this.pixel, plank, new Color(95, 60, 28));
-                    }
-                    else
-                    {
-                        Shapes.DrawRect(this.spriteBatch, this.pixel, wall, new Color(150, 155, 165));
-                    }
-                }
-            }
+            this.Buildings.Draw(this.spriteBatch, this.pixel);
 
             // arena border
             Rectangle bounds = this.Bounds;
@@ -720,260 +617,31 @@ namespace GameProgrammingI_FinalProject
             base.Draw(gameTime);
         }
 
-        // buildings
-        private void GenerateBuildings()
-        {
-            this.Buildings.Clear();
-            this.TotalSurvivors = 0;
-            this.SurvivorsFound = 0;
-
-            // 1. one plan (outcome + group size) per building, straight from the rules, then shuffled
-            List<KeyValuePair<SearchOutcome, int>> plans = new List<KeyValuePair<SearchOutcome, int>>();
-            foreach (KeyValuePair<SearchOutcome, OutcomeRule> rule in OutcomeRules)
-            {
-                for (int i = 0; i < rule.Value.Count; i++)
-                {
-                    int group = this.Random.Next(rule.Value.MinGroup, rule.Value.MaxGroup + 1);
-                    plans.Add(new KeyValuePair<SearchOutcome, int>(rule.Key, group));
-                }
-            }
-
-            for (int i = plans.Count - 1; i > 0; i--)
-            {
-                int j = this.Random.Next(i + 1);
-                KeyValuePair<SearchOutcome, int> swap = plans[i];
-                plans[i] = plans[j];
-                plans[j] = swap;
-            }
-
-            // 2. place one building per plan
-
-            // keep the camp in the middle clear
-            Rectangle campZone = this.Camp.Zone;
-            campZone.Inflate(150, 150);
-
-            int planIndex = 0;
-            int attempts = 0;
-            while (planIndex < plans.Count && attempts < 1000)
-            {
-                attempts++;
-
-                int w = this.Random.Next(220, 321);
-                int h = this.Random.Next(180, 261);
-                int x = this.Random.Next(100, MapWidth - 100 - w);
-                int y = this.Random.Next(100, MapHeight - 100 - h);
-                Rectangle area = new Rectangle(x, y, w, h);
-
-                Rectangle padded = area;
-                padded.Inflate(120, 120);       // leave a gap between buildings
-                if (padded.Intersects(campZone))
-                {
-                    continue;
-                }
-
-                bool overlaps = false;
-                foreach (Building other in this.Buildings)
-                {
-                    if (padded.Intersects(other.Bounds))
-                    {
-                        overlaps = true;
-                        break;
-                    }
-                }
-                if (overlaps)
-                {
-                    continue;
-                }
-
-                KeyValuePair<SearchOutcome, int> plan = plans[planIndex];
-                this.Buildings.Add(new Building(area, (DoorSide)this.Random.Next(4), plan.Key, plan.Value));
-
-                if (plan.Key == SearchOutcome.Survivors)
-                {
-                    this.TotalSurvivors += plan.Value;
-                }
-
-                planIndex++;
-            }
-
-            this.Nav.Rebuild(this.Buildings);
-        }
-
+        // building/wall queries (the work happens in BuildingManager)
         private bool IsNearBuilding(Vector2 location)
         {
-            Point point = location.ToPoint();
-
-            foreach (Building building in this.Buildings)
-            {
-                Rectangle area = building.Bounds;
-                area.Inflate(30, 30);
-                if (area.Contains(point))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return this.Buildings.IsNear(location);
         }
 
-        /// <summary>
-        /// Pushes a circular character out of any wall it overlaps. Call after moving it.
-        /// </summary>
+        public Building NearestUnsearchedBuilding()
+        {
+            return this.Buildings.NearestUnsearched(this.Player.Location);
+        }
+
+        public bool IsWallBetween(Vector2 from, Vector2 to)
+        {
+            return this.Buildings.IsWallBetween(from, to);
+        }
+
         public void PushOutOfWalls(Character character)
         {
-            foreach (Building building in this.Buildings)
-            {
-                // cheap rejection: skip buildings the character isn't near
-                Rectangle near = building.Bounds;
-                near.Inflate((int)character.Radius + 2, (int)character.Radius + 2);
-                if (!near.Contains(character.Location.ToPoint()))
-                {
-                    continue;
-                }
-
-                foreach (Rectangle wall in building.Walls)
-                {
-                    Vector2 location = character.Location;
-                    Vector2 closest = new Vector2
-                    (
-                        x: MathHelper.Clamp(location.X, wall.Left, wall.Right),
-                        y: MathHelper.Clamp(location.Y, wall.Top, wall.Bottom)
-                    );
-
-                    Vector2 delta = (location - closest);
-                    float distanceSquared = delta.LengthSquared();
-
-                    if (distanceSquared >= (character.Radius * character.Radius))
-                    {
-                        continue;
-                    }
-
-                    if (distanceSquared > 0.0001f)
-                    {
-                        float distance = (float)Math.Sqrt(distanceSquared);
-                        character.Location = location + ((delta / distance) * (character.Radius - distance));
-                    }
-                    else
-                    {
-                        // center is inside the wall: leave through the nearest side
-                        float left = location.X - wall.Left;
-                        float right = wall.Right - location.X;
-                        float top = location.Y - wall.Top;
-                        float bottom = wall.Bottom - location.Y;
-                        float nearest = Math.Min(Math.Min(left, right), Math.Min(top, bottom));
-
-                        if (nearest == left)       { character.Location = new Vector2(wall.Left - character.Radius, location.Y); }
-                        else if (nearest == right) { character.Location = new Vector2(wall.Right + character.Radius, location.Y); }
-                        else if (nearest == top)   { character.Location = new Vector2(location.X, wall.Top - character.Radius); }
-                        else                       { character.Location = new Vector2(location.X, wall.Bottom + character.Radius); }
-                    }
-                }
-            }
-        }
-
-        /// <summary>Ray vs. axis-aligned rectangle (the "slab" method). distance is how far along the ray it enters.</summary>
-        private static bool RayHitsRect(Vector2 origin, Vector2 direction, Rectangle rect, out float distance)
-        {
-            float tMin = 0f;
-            float tMax = float.MaxValue;
-            distance = 0f;
-
-            if (Math.Abs(direction.X) < 0.00001f)
-            {
-                if (origin.X < rect.Left || origin.X > rect.Right) { return false; }
-            }
-            else
-            {
-                float t1 = ((rect.Left - origin.X) / direction.X);
-                float t2 = ((rect.Right - origin.X) / direction.X);
-                tMin = Math.Max(tMin, Math.Min(t1, t2));
-                tMax = Math.Min(tMax, Math.Max(t1, t2));
-            }
-
-            if (Math.Abs(direction.Y) < 0.00001f)
-            {
-                if (origin.Y < rect.Top || origin.Y > rect.Bottom) { return false; }
-            }
-            else
-            {
-                float t1 = ((rect.Top - origin.Y) / direction.Y);
-                float t2 = ((rect.Bottom - origin.Y) / direction.Y);
-                tMin = Math.Max(tMin, Math.Min(t1, t2));
-                tMax = Math.Min(tMax, Math.Max(t1, t2));
-            }
-
-            if (tMin > tMax)
-            {
-                return false;
-            }
-
-            distance = tMin;
-            return true;
-        }
-
-        // doors
-        private void UpdateDoors(float dt)
-        {
-            Building nearest = null;
-            float nearestDistance = DoorReach;
-
-            if (this.Player.IsNormalStatus)
-            {
-                foreach (Building building in this.Buildings)
-                {
-                    if (building.DoorOpen)
-                    {
-                        continue;
-                    }
-
-                    float distance = DistanceToRect(this.Player.Location, building.DoorRect);
-                    if (distance < nearestDistance)
-                    {
-                        nearestDistance = distance;
-                        nearest = building;
-                    }
-                }
-            }
-
-            if (nearest != this.DoorTarget)
-            {
-                this.SearchProgress = 0f;       // moved to a different door (or away): start over
-            }
-            this.DoorTarget = nearest;
-
-            if ((nearest != null) && (this.input.KeyboardState.IsKeyDown(Keys.E)))
-            {
-                this.SearchProgress += (dt / SearchTime);
-
-                if (this.SearchProgress >= 1f)
-                {
-                    nearest.OpenDoor();
-                    this.Nav.Rebuild(this.Buildings);       // the open door is now a gap
-                    this.FinishSearch(nearest);     // the door is open: reveal what's inside
-                    this.DoorTarget = null;
-                    this.SearchProgress = 0f;
-                }
-            }
-            else
-            {
-                this.SearchProgress = 0f;
-            }
-        }
-
-        private static float DistanceToRect(Vector2 point, Rectangle rect)
-        {
-            float dx = Math.Max(Math.Max(rect.Left - point.X, 0f), point.X - rect.Right);
-            float dy = Math.Max(Math.Max(rect.Top - point.Y, 0f), point.Y - rect.Bottom);
-            return (float)Math.Sqrt((dx * dx) + (dy * dy));
+            this.Buildings.PushOutOfWalls(character);
         }
 
 
         // search results
-        private void FinishSearch(Building building)
+        private void OnDoorOpened(Building building)
         {
-            building.Searched = true;
-            this.SearchProgress = 0f;
-
             switch (building.Outcome)
             {
                 case SearchOutcome.Survivors:
@@ -1026,30 +694,6 @@ namespace GameProgrammingI_FinalProject
             return area.Contains(location.ToPoint());
         }
 
-        /// <summary>The closest building whose door hasn't been opened, or null when they're all done.</summary>
-        public Building NearestUnsearchedBuilding()
-        {
-            Building nearest = null;
-            float nearestSquared = float.MaxValue;
-
-            foreach (Building building in this.Buildings)
-            {
-                if (building.Searched)
-                {
-                    continue;
-                }
-
-                float distanceSquared = Vector2.DistanceSquared(this.Player.Location, building.Center);
-                if (distanceSquared < nearestSquared)
-                {
-                    nearestSquared = distanceSquared;
-                    nearest = building;
-                }
-            }
-
-            return nearest;
-        }
-
         /// <summary>One soldier beside each gate of the camp, facing outward (a pinwheel, so every approach is covered).</summary>
         private void SpawnSoldiers()
         {
@@ -1068,69 +712,8 @@ namespace GameProgrammingI_FinalProject
             this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-245f, +100f)), MathHelper.Pi));            // left gate - bottom position
         }
 
-        // mission
-        private void UpdateMission()
-        {
-            // dying ends the mission right away
-            if (this.Player.IsDeadStatus)
-            {
-                this.EndMission(PlayerFate.Died);
-                return;
-            }
-
-            // every survivor found, and everyone still alive is safe in the camp: skip ahead to the last minute
-            if (!this.evacCalledEarly && this.TotalSurvivors > 0 && this.SurvivorsFound >= this.TotalSurvivors && this.SurvivorsFollowing == 0)
-            {
-                this.evacCalledEarly = true;
-
-                if (this.TimeLeft > HoldoutTime)
-                {
-                    this.evacAt = (this.ElapsedTime + HoldoutTime);
-                }
-            }
-
-            // the last minute: the horde comes
-            if (!this.holdoutStarted && this.TimeLeft <= HoldoutTime)
-            {
-                this.StartHoldout();
-            }
-
-            // the helicopter leaves
-            if (this.TimeLeft <= 0f)
-            {
-                this.EndMission(this.Camp.Contains(this.Player.Location) ? PlayerFate.Escaped : PlayerFate.LeftBehind);
-            }
-        }
-
-        private void EndMission(PlayerFate fate)
-        {
-            this.Fate = fate;
-
-            bool escaped = (fate == PlayerFate.Escaped);
-            int rescued = this.SurvivorsRescued;
-            int total = this.TotalSurvivors;
-
-            if ((escaped) && (total > 0) && (rescued == total))
-            {
-                this.Result = MissionResult.FullSuccess;
-            }
-            else if ((escaped) && (rescued > 0) && ((rescued * 2) >= total))
-            {
-                this.Result = MissionResult.Success;
-            }
-            else if (rescued > 0)
-            {
-                this.Result = MissionResult.Partial;
-            }
-            else
-            {
-                this.Result = MissionResult.Failure;
-            }
-        }
-
         private void StartHoldout()
         {
-            this.holdoutStarted = true;
             this.spawnTimer = HoldoutSpawnInterval;
 
             for (int i = 0; i < HoldoutZombies; i++)
@@ -1141,10 +724,10 @@ namespace GameProgrammingI_FinalProject
             this.ShowNotice
             (
                 (
-                    (this.evacCalledEarly) 
-                    ? ("All survivors found! Hold out for the evac!") 
+                    (this.Mission.EvacCalledEarly)
+                    ? ("All survivors found! Hold out for the evac!")
                     : ("FINAL HOLDOUT! Survive until the evac!")
-                ), 
+                ),
 
                 Color.Red
             );
@@ -1175,80 +758,6 @@ namespace GameProgrammingI_FinalProject
             }
 
             return false;
-        }
-
-        private static Rectangle SegmentBox(Vector2 a, Vector2 b)
-        {
-            return new Rectangle((int)Math.Min(a.X, b.X), (int)Math.Min(a.Y, b.Y), (int)Math.Abs(b.X - a.X) + 1, (int)Math.Abs(b.Y - a.Y) + 1);
-        }
-
-        /// <summary>True if any building wall (or closed door) crosses the straight line between two points.</summary>
-        public bool IsWallBetween(Vector2 from, Vector2 to)
-        {
-            Vector2 delta = (to - from);
-            float length = delta.Length();
-            if (length < 0.001f)
-            {
-                return false;
-            }
-
-            Vector2 direction = (delta / length);
-            Rectangle box = SegmentBox(from, to);
-
-            foreach (Building building in this.Buildings)
-            {
-                if (!box.Intersects(building.Bounds))
-                {
-                    continue;
-                }
-
-                foreach (Rectangle wall in building.Walls)
-                {
-                    float distance;
-                    if (RayHitsRect(from, direction, wall, out distance) && distance < length)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Where a mover should head to reach a target: the target itself, or the door of an open
-        /// building if that building's walls are in the way (target inside it, or the mover is).
-        /// </summary>
-        public Vector2 SteerPoint(Vector2 from, Vector2 to)
-        {
-            Vector2 delta = (to - from);
-            float length = delta.Length();
-            if (length < 0.001f)
-            {
-                return to;
-            }
-
-            Vector2 direction = (delta / length);
-            Rectangle box = SegmentBox(from, to);
-
-            foreach (Building building in this.Buildings)
-            {
-                if (!building.DoorOpen || !box.Intersects(building.Bounds))
-                {
-                    continue;
-                }
-
-                foreach (Rectangle wall in building.Walls)
-                {
-                    float distance;
-                    if (RayHitsRect(from, direction, wall, out distance) && distance < length)
-                    {
-                        return building.DoorCenter;
-                    }
-                }
-            }
-
-            return to;
         }
     }
 }
