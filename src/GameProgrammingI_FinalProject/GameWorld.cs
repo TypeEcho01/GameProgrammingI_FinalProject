@@ -598,13 +598,13 @@ namespace GameProgrammingI_FinalProject
                         b.Location += (normal * overlap);
                     }
                 }
+            }
 
-                foreach (Character character in this.Characters)
+            foreach (Character character in this.Characters)
+            {
+                if (character.IsNormalStatus)
                 {
-                    if (character.IsNormalStatus)
-                    {
-                        this.PushOutOfWalls(character);
-                    }
+                    this.PushOutOfWalls(character);
                 }
             }
         }
