@@ -26,11 +26,18 @@ namespace GameProgrammingI_FinalProject
     /// <summary>
     /// A short-lived line drawn when the gun fires.
     /// </summary>
-    public class Tracer
+    public sealed class Tracer
     {
-        public Vector2 Start;
-        public Vector2 End;
-        public float TimeLeft;
+        public Vector2 Start { get; }
+        public Vector2 End { get; }
+        public float TimeLeft { get; set; }
+
+        public Tracer(Vector2 start, Vector2 end, float timeLeft)
+        {
+            this.Start = start;
+            this.End = end;
+            this.TimeLeft = timeLeft;
+        }
     }
 
     /// <summary>
@@ -42,31 +49,35 @@ namespace GameProgrammingI_FinalProject
     public class GameWorld : DrawableGameComponent
     {
         // tuning
-        private const int InitialZombies = 75;
-        private const int MaxZombies = 120;
-        private const float SpawnInterval = 1.25f;           // seconds between new zombies
-        private const float MinSpawnDistance = 800f;        // farther than the screen is wide, so zombies spawn off-screen
         private const float TracerLifetime = 0.07f;
 
         public const int MapWidth = 4000;
         public const int MapHeight = 3000;
 
-        private const int HoldoutZombies = 50;              // size of the first wave
-        private const float HoldoutSpawnInterval = 0.8f;    // seconds between extra zombies during the holdout
-        private const int HoldoutMaxZombies = 180;
-
         // the mission rules live in MissionManager; these forward so the HUD and Game1 don't need to know
         public MissionManager Mission { get; }
+        public MissionSettings Settings { get; private set; } = MissionSettings.ForMission(1);
+        public float DropChanceMultiplier { get; set; } = 1f;      // perks raise this
+        public Spawner Spawner { get; }
+        public PickupManager Pickups { get; } = new PickupManager();
+        public EventManager Events { get; }
+        public PerkEffects Perks { get; private set; } = PerkEffects.None;
         public MissionResult Result => this.Mission.Result;
         public PlayerFate Fate => this.Mission.Fate;
         public float ElapsedTime => this.Mission.ElapsedTime;
         public float TimeLeft => this.Mission.TimeLeft;
         public bool IsGameOver => this.Mission.IsOver;
+
+        /// <summary>You got on the helicopter with at least one survivor: the run continues to the next mission.</summary>
+        public bool MissionCleared => (this.IsGameOver && (this.Fate == PlayerFate.Escaped) && (this.SurvivorsRescued >= 1));
         public bool HoldoutActive => this.Mission.HoldoutActive;
 
 
-        public readonly List<Character> Characters = new List<Character>();
-        public readonly Random Random = new Random();
+        private readonly List<Character> characters = new List<Character>();
+
+        public IReadOnlyList<Character> Characters => this.characters;
+
+        public Random Random { get; } = new Random();
 
         public Character Player { get; private set; }
 
@@ -82,6 +93,7 @@ namespace GameProgrammingI_FinalProject
         public Building DoorTarget => this.Buildings.DoorTarget;
         public float SearchProgress => this.Buildings.SearchProgress;
         public int TotalSurvivors => this.Buildings.TotalSurvivors;
+        public int TotalRecruits => this.Buildings.TotalRecruits;
         public int BuildingCount => this.Buildings.Count;
         public int BuildingsSearched => this.Buildings.SearchedCount;
 
@@ -99,7 +111,7 @@ namespace GameProgrammingI_FinalProject
             get
             {
                 int count = 0;
-                foreach (Character character in this.Characters)
+                foreach (Character character in this.characters)
                 {
                     if (character.IsZombieRole && character.IsNormalStatus)
                     {
@@ -115,7 +127,7 @@ namespace GameProgrammingI_FinalProject
             get
             {
                 int count = 0;
-                foreach (Character character in this.Characters)
+                foreach (Character character in this.characters)
                 {
                     if (character.IsSurvivorRole && character.IsNormalStatus)
                     {
@@ -131,7 +143,7 @@ namespace GameProgrammingI_FinalProject
             get
             {
                 int count = 0;
-                foreach (Character character in this.Characters)
+                foreach (Character character in this.characters)
                 {
                     if (character.IsSurvivorRole && character.IsDeadStatus)
                     {
@@ -148,7 +160,7 @@ namespace GameProgrammingI_FinalProject
             get
             {
                 int count = 0;
-                foreach (Character character in this.Characters)
+                foreach (Character character in this.characters)
                 {
                     if (character.IsSurvivorRole && character.IsNormalStatus && !this.Camp.Contains(character.Location))
                     {
@@ -164,7 +176,7 @@ namespace GameProgrammingI_FinalProject
             get
             {
                 int count = 0;
-                foreach (Character character in this.Characters)
+                foreach (Character character in this.characters)
                 {
                     if (character.IsSurvivorRole && character.IsNormalStatus && character.IsRescued)
                     {
@@ -175,9 +187,99 @@ namespace GameProgrammingI_FinalProject
             }
         }
 
+        public int GuardsAlive
+        {
+            get
+            {
+                int count = 0;
+                foreach (Character character in this.characters)
+                {
+                    if (character.IsSoldierRole && character.IsNormalStatus) { count++; }
+                }
+                return count;
+            }
+        }
+
+        public int RecruitsRemaining
+        {
+            get
+            {
+                int count = 0;
+                foreach (Character character in this.characters)
+                {
+                    if (character.IsRecruitRole && character.IsNormalStatus) { count++; }
+                }
+                return count;
+            }
+        }
+
+        public int RecruitsFollowing
+        {
+            get
+            {
+                int count = 0;
+                foreach (Character character in this.characters)
+                {
+                    if (character.IsRecruitFollowing && character.IsNormalStatus) { count++; }
+                }
+                return count;
+            }
+        }
+
+        /// <summary>Shares selected temporary combat/mobility buffs with every living friendly NPC.</summary>
+        public void ApplyPowerUpToFriendlies(PowerUpType type, float durationMultiplier)
+        {
+            foreach (Character character in this.characters)
+            {
+                if (!character.IsNormalStatus || !character.IsHumanTeam || character.IsPlayerRole)
+                {
+                    continue;
+                }
+
+                if (character.IsSurvivorRole || character.IsRecruitRole || character.IsSoldierRole)
+                {
+                    character.PowerUps.Add(type, durationMultiplier);
+                }
+            }
+        }
+
+        /// <summary>Medkits also heal living friendly NPCs close to the player.</summary>
+        public void HealNearbyFriendlies(Vector2 center, float amount, float radius)
+        {
+            float radiusSquared = radius * radius;
+            foreach (Character character in this.characters)
+            {
+                if (!character.IsNormalStatus || !character.IsHumanTeam || character.IsPlayerRole)
+                {
+                    continue;
+                }
+
+                if ((character.IsSurvivorRole || character.IsRecruitRole || character.IsSoldierRole)
+                    && Vector2.DistanceSquared(center, character.Location) <= radiusSquared)
+                {
+                    character.Heal(amount);
+                }
+            }
+        }
+
+        public Character NearestRecruit
+        {
+            get
+            {
+                Character nearest = Character.Null;
+                float nearestSquared = float.MaxValue;
+                foreach (Character character in this.characters)
+                {
+                    if (!character.IsRecruitRole || !character.IsNormalStatus || character.IsRecruitFollowing) { continue; }
+                    float distance = Vector2.DistanceSquared(this.Player.Location, character.Location);
+                    if (distance < nearestSquared) { nearest = character; nearestSquared = distance; }
+                }
+                return nearest;
+            }
+        }
+
 
         private readonly List<Tracer> tracers = new List<Tracer>();
-        private float spawnTimer;
 
         private SpriteBatch spriteBatch;
         private Texture2D pixel;
@@ -197,7 +299,13 @@ namespace GameProgrammingI_FinalProject
             this.Mission = new MissionManager(this);
             this.Mission.HoldoutBegan += this.StartHoldout;
 
-            this.Buildings = new BuildingManager(this.Random, this.Bounds);
+            this.Spawner = new Spawner(this);
+            this.Pickups.PickedUp += this.OnPickedUp;
+
+            this.Events = new EventManager(this);
+            this.Events.Started += this.OnEventStarted;
+
+            this.Buildings = new BuildingManager(this.Random, this.Bounds, this.Camp);
             this.Buildings.DoorOpened += this.OnDoorOpened;
         }
 
@@ -217,90 +325,82 @@ namespace GameProgrammingI_FinalProject
 
         // setup
         /// <summary>
-        /// Clears the level and starts a fresh run.
+        /// Clears the level and starts a fresh run (mission 1).
         /// </summary>
         public void Reset()
         {
-            for (int i = (this.Characters.Count - 1); (i >= 0); i--)
+            this.StartMission(1, null);
+        }
+
+        /// <summary>
+        /// Clears the level and starts a mission. Later missions use harder settings.
+        /// </summary>
+        /// <param name="perks">the permanent upgrades picked so far in this run (null for none)</param>
+        public void StartMission(int missionNumber, PerkEffects perks, int garrison = 0)
+        {
+            this.Settings = MissionSettings.ForMission(missionNumber);
+            this.Perks = (perks ?? PerkEffects.None);
+
+            this.Buildings.SearchTimeMultiplier = this.Perks.DoorTimeMultiplier;
+            this.DropChanceMultiplier = this.Perks.DropChanceMultiplier;
+
+            for (int i = (this.characters.Count - 1); (i >= 0); i--)
             {
-                this.Remove(this.Characters[i]);
+                this.Remove(this.characters[i]);
             }
             this.tracers.Clear();
+            this.Pickups.Reset();
 
             this.NoticeTimer = 0f;
 
             Rectangle keepClear = this.Camp.Zone;
             keepClear.Inflate(150, 150);        // no building touches the camp or its surroundings
-            this.Buildings.Generate(keepClear);
+            this.Buildings.Generate(keepClear, this.Settings);
 
             this.SurvivorsFound = 0;
             this.survivorsDeadSeen = 0;
             this.rescuedSeen = 0;
 
             this.Mission.Reset();
+            this.Events.Reset();
 
             this.Kills = 0;
-            this.spawnTimer = SpawnInterval;
+            this.Spawner.Reset();
 
-            this.Player = this.Add(Character.NewPlayer(this.Game, this, this.Camp.Center));
+            Character player = Character.NewPlayer(this.Game, this, this.Camp.Center, this.Perks.MaxHealthBonus);
+            player.SetBonuses(this.Perks.DamageMultiplier, this.Perks.SpeedMultiplier, this.Perks.PowerUpDurationMultiplier);
+            this.Player = this.Add(player);
             this.Camera.SnapTo(this.Player.Location);
 
-            this.SpawnSoldiers();
+            this.Spawner.SpawnStartingForces(garrison);
+        }
 
-            for (int i = 0; i < InitialZombies; i++)
+        public void NotifyRecruitFound()
+        {
+            this.ShowNotice("Recruit found! Bring them back to the camp.", Color.LightGreen);
+        }
+
+        public void RecruitReachedCamp(Character recruit)
+        {
+            if (this.Spawner.TryAssignGuardPost(recruit))
             {
-                this.SpawnZombie();
+                this.ShowNotice("Recruit joined the garrison!", Color.LightGreen);
             }
         }
 
         public Character Add(Character character)
         {
-            this.Characters.Add(character);
+            this.characters.Add(character);
             this.Game.Components.Add(character);
             return character;
         }
 
         public void Remove(Character character)
         {
-            this.Characters.Remove(character);
+            this.characters.Remove(character);
             this.Game.Components.Remove(character);
             character.Dispose();
         }
-
-        private ZombieType RollZombieType()
-        {
-            double roll = this.Random.NextDouble();
-
-            if (roll < 0.20) { return ZombieType.Runner; }
-            if (roll < 0.35) { return ZombieType.Brute; }
-            return ZombieType.Normal;
-        }
-
-        private void SpawnZombie()
-        {
-            Rectangle bounds = this.Bounds;
-
-            for (int attempt = 0; attempt < 20; attempt++)
-            {
-                Vector2 location = new Vector2
-                (
-                    x: this.Random.Next((bounds.Left + 20), (bounds.Right - 20)),
-                    y: this.Random.Next((bounds.Top + 20), (bounds.Bottom - 20))
-                );
-
-                if
-                (
-                    (Vector2.Distance(location, this.Player.Location) >= MinSpawnDistance)
-                    && (!this.IsNearBuilding(location))
-                    && (!this.IsInCamp(location))
-                )
-                {
-                    this.Add(Character.NewZombie(this.Game, this, location, this.RollZombieType()));
-                    return;
-                }
-            }
-        }
-
 
         // queries
         public Character FindNearestEnemy(Character from, float maxRange)
@@ -308,7 +408,7 @@ namespace GameProgrammingI_FinalProject
             Character nearest = Character.Null;
             float nearestSquared = (maxRange * maxRange);
 
-            foreach (Character other in this.Characters)
+            foreach (Character other in this.characters)
             {
                 if (other == from || !other.IsNormalStatus || other.IsNoneTeam || other.Team == from.Team)
                 {
@@ -338,7 +438,7 @@ namespace GameProgrammingI_FinalProject
             best.Distance = range;
             best.Point = origin + (direction * range);
 
-            foreach (Character target in this.Characters)
+            foreach (Character target in this.characters)
             {
                 if (target == shooter || !target.IsNormalStatus || target.IsNoneTeam || target.Team == shooter.Team)
                 {
@@ -380,13 +480,67 @@ namespace GameProgrammingI_FinalProject
             return best;
         }
 
+        /// <summary>
+        /// A hitscan ray that keeps going through up to maxHits enemies (a piercing gun). Fills hits (nearest first)
+        /// and returns where the ray ended: at the last enemy it could hit, or at a wall, or at the end of its range.
+        /// </summary>
+        public Vector2 RaycastPierce(Vector2 origin, Vector2 direction, float range, Character shooter, int maxHits, List<RayHit> hits)
+        {
+            hits.Clear();
+
+            float limit = range;
+            if (this.Buildings.RaycastWalls(origin, direction, range, out float wallDistance))
+            {
+                limit = wallDistance;
+            }
+
+            foreach (Character target in this.characters)
+            {
+                if (target == shooter || !target.IsNormalStatus || target.IsNoneTeam || target.Team == shooter.Team)
+                {
+                    continue;
+                }
+
+                Vector2 toCenter = (target.Location - origin);
+                float along = Vector2.Dot(toCenter, direction);
+                float missSquared = toCenter.LengthSquared() - (along * along);
+                float radiusSquared = (target.Radius * target.Radius);
+
+                if (missSquared > radiusSquared)
+                {
+                    continue;
+                }
+
+                float half = (float)Math.Sqrt(radiusSquared - missSquared);
+                if ((along + half) < 0f)
+                {
+                    continue;
+                }
+
+                float distance = Math.Max(0f, along - half);
+                if (distance <= limit)
+                {
+                    RayHit hit = new RayHit();
+                    hit.Character = target;
+                    hit.Distance = distance;
+                    hit.Point = origin + (direction * distance);
+                    hits.Add(hit);
+                }
+            }
+
+            hits.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+            if (hits.Count > maxHits)
+            {
+                hits.RemoveRange(maxHits, (hits.Count - maxHits));
+            }
+
+            float end = ((hits.Count >= maxHits) ? hits[hits.Count - 1].Distance : limit);
+            return (origin + (direction * end));
+        }
+
         public void AddTracer(Vector2 start, Vector2 end)
         {
-            Tracer tracer = new Tracer();
-            tracer.Start = start;
-            tracer.End = end;
-            tracer.TimeLeft = TracerLifetime;
-            this.tracers.Add(tracer);
+            this.tracers.Add(new Tracer(start, end, TracerLifetime));
         }
 
 
@@ -406,28 +560,11 @@ namespace GameProgrammingI_FinalProject
 
             if (!this.IsGameOver)
             {
-                this.spawnTimer -= dt;
-                if (this.spawnTimer <= 0f)
-                {
-                    if (this.Mission.HoldoutStarted)
-                    {
-                        this.spawnTimer = HoldoutSpawnInterval;
-                        if (this.ZombieCount < HoldoutMaxZombies)
-                        {
-                            this.SpawnHordeZombie();
-                        }
-                    }
-                    else
-                    {
-                        this.spawnTimer = SpawnInterval;
-                        if (this.ZombieCount < MaxZombies)
-                        {
-                            this.SpawnZombie();
-                        }
-                    }
-                }
+                this.Spawner.Update(dt, this.Mission.HoldoutStarted);
 
                 this.Buildings.Update(dt, this.Player.Location, this.Player.IsNormalStatus, this.input.KeyboardState.IsKeyDown(Keys.E));
+                this.Pickups.Update(dt, this.Player);
+                this.Events.Update(dt);
 
                 if (this.NoticeTimer > 0f)
                 {
@@ -471,20 +608,28 @@ namespace GameProgrammingI_FinalProject
         /// </summary>
         private void ResolveCollisions()
         {
-            for (int i = 0; i < this.Characters.Count; i++)
+            for (int i = 0; i < this.characters.Count; i++)
             {
-                Character a = this.Characters[i];
+                Character a = this.characters[i];
                 if (!a.IsNormalStatus)
                 {
                     continue;
                 }
 
-                for (int j = i + 1; j < this.Characters.Count; j++)
+                for (int j = i + 1; j < this.characters.Count; j++)
                 {
-                    Character b = this.Characters[j];
+                    Character b = this.characters[j];
                     if (!b.IsNormalStatus)
                     {
                         continue;
+                    }
+
+                    bool aIsWalkingRecruit = (a.IsRecruitRole || a.IsMovingToGuardPost);
+                    bool bIsWalkingRecruit = (b.IsRecruitRole || b.IsMovingToGuardPost);
+                    if ((aIsWalkingRecruit && b.IsSoldierRole)
+                        || (bIsWalkingRecruit && a.IsSoldierRole))
+                    {
+                        continue;       // recruits can pass through the stationary garrison
                     }
 
                     Vector2 delta = (b.Location - a.Location);
@@ -525,7 +670,7 @@ namespace GameProgrammingI_FinalProject
                 }
             }
 
-            foreach (Character character in this.Characters)
+            foreach (Character character in this.characters)
             {
                 if (character.IsNormalStatus)
                 {
@@ -536,15 +681,20 @@ namespace GameProgrammingI_FinalProject
 
         private void RemoveDeadZombies()
         {
-            for (int i = this.Characters.Count - 1; i >= 0; i--)
+            for (int i = this.characters.Count - 1; i >= 0; i--)
             {
-                Character character = this.Characters[i];
+                Character character = this.characters[i];
 
                 if (character.IsZombieRole && character.IsDeadStatus)
                 {
                     if (character.LastAttacker == this.Player)
                     {
                         this.Kills++;       // only zombies you finished off; soldier kills don't count
+
+                        if (this.Random.NextDouble() < (this.Settings.DropChance(character.ZombieType) * this.DropChanceMultiplier))
+                        {
+                            this.Pickups.Spawn(PowerUpCatalog.Roll(this.Random), character.Location, 20f);
+                        }
                     }
                     this.Remove(character);
                 }
@@ -572,6 +722,7 @@ namespace GameProgrammingI_FinalProject
 
             // buildings: floor first, then walls
             this.Buildings.Draw(this.spriteBatch, this.pixel);
+            this.Pickups.Draw(this.spriteBatch, this.pixel, Shapes.Circle(this.GraphicsDevice), (float)gameTime.TotalGameTime.TotalSeconds);
 
             // arena border
             Rectangle bounds = this.Bounds;
@@ -599,15 +750,15 @@ namespace GameProgrammingI_FinalProject
             }
 
             // characters, back to front: zombies, then friendlies, then the player on top
-            foreach (Character character in this.Characters)
+            foreach (Character character in this.characters)
             {
                 if (character.IsZombieRole) { character.Draw(this.spriteBatch); }
             }
-            foreach (Character character in this.Characters)
+            foreach (Character character in this.characters)
             {
-                if (character.IsSurvivorRole || character.IsSoldierRole) { character.Draw(this.spriteBatch); }
+                if (character.IsSurvivorRole || character.IsRecruitRole || character.IsSoldierRole) { character.Draw(this.spriteBatch); }
             }
-            foreach (Character character in this.Characters)
+            foreach (Character character in this.characters)
             {
                 if (character.IsPlayerRole) { character.Draw(this.spriteBatch); }
             }
@@ -618,11 +769,6 @@ namespace GameProgrammingI_FinalProject
         }
 
         // building/wall queries (the work happens in BuildingManager)
-        private bool IsNearBuilding(Vector2 location)
-        {
-            return this.Buildings.IsNear(location);
-        }
-
         public Building NearestUnsearchedBuilding()
         {
             return this.Buildings.NearestUnsearched(this.Player.Location);
@@ -647,18 +793,34 @@ namespace GameProgrammingI_FinalProject
                 case SearchOutcome.Survivors:
                     for (int i = 0; i < building.GroupSize; i++)
                     {
-                        this.Add(Character.NewSurvivor(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize)));
+                        this.Add(Character.NewSurvivor(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize), this.Perks.SurvivorHealthMultiplier));
                     }
                     this.SurvivorsFound += building.GroupSize;
                     this.ShowNotice((building.GroupSize == 1) ? "Survivor found!" : ("Found " + building.GroupSize + " survivors!"), Color.Gold);
                     break;
 
+                case SearchOutcome.Recruits:
+                    for (int i = 0; i < building.GroupSize; i++)
+                    {
+                        this.Add(Character.NewRecruit(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize)));
+                    }
+                    this.ShowNotice((building.GroupSize == 1) ? "Recruit found!" : ("Found " + building.GroupSize + " recruits!"), Color.LightGreen);
+                    break;
+
                 case SearchOutcome.Zombies:
                     for (int i = 0; i < building.GroupSize; i++)
                     {
-                        this.Add(Character.NewZombie(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize), this.RollZombieType()));
+                        this.Add(Character.NewZombie(this.Game, this, GameWorld.PointInside(building, i, building.GroupSize), this.Spawner.RollZombieType()));
                     }
                     this.ShowNotice("Zombies!", Color.Red);
+                    break;
+
+                case SearchOutcome.PowerUp:
+                    for (int i = 0; i < building.GroupSize; i++)
+                    {
+                        this.Pickups.Spawn(PowerUpCatalog.Roll(this.Random), GameWorld.PointInside(building, i, building.GroupSize));
+                    }
+                    this.ShowNotice("Supplies!", Color.Cyan);
                     break;
 
                 default:
@@ -667,7 +829,7 @@ namespace GameProgrammingI_FinalProject
             }
         }
 
-        /// <summary>Spreads a group out in a ring around the middle of the building.</summary>
+        /// <summary>Spreads a group out in a ring around the middle of the building (two rings for big groups).</summary>
         private static Vector2 PointInside(Building building, int index, int count)
         {
             if (count <= 1)
@@ -675,9 +837,28 @@ namespace GameProgrammingI_FinalProject
                 return building.Center;
             }
 
+            float room = Math.Min(building.Interior.Width, building.Interior.Height);
             float angle = (MathHelper.TwoPi * index / count);
-            float radius = (Math.Min(building.Interior.Width, building.Interior.Height) * 0.25f);
+            float radius = (room * 0.25f);
+
+            if (count > 6)
+            {
+                radius = (((index % 2) == 0) ? (room * 0.18f) : (room * 0.36f));     // alternate inner/outer ring
+            }
+
             return building.Center + (new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * radius);
+        }
+
+        private void OnEventStarted(GameEventType type)
+        {
+            this.ShowNotice(EventManager.DescribeStart(type), (type == GameEventType.SupplyDrop) ? Color.Gold : Color.OrangeRed);
+        }
+
+        private void OnPickedUp(Pickup pickup)
+        {
+            PowerUpInfo info = PowerUpCatalog.Get(pickup.Type);
+            string detail = ((info.Kind == PowerUpKind.Instant) ? "+" + (int)PowerUpCatalog.MedkitHealing + " HP" : "");
+            this.ShowNotice((info.Name + " " + detail).Trim() + "!", info.Color);
         }
 
         private void ShowNotice(string text, Color color)
@@ -687,77 +868,20 @@ namespace GameProgrammingI_FinalProject
             this.NoticeTimer = 2.5f;
         }
 
-        private bool IsInCamp(Vector2 location)
-        {
-            Rectangle area = this.Camp.Zone;
-            area.Inflate(100, 100);
-            return area.Contains(location.ToPoint());
-        }
-
-        /// <summary>One soldier beside each gate of the camp, facing outward (a pinwheel, so every approach is covered).</summary>
-        private void SpawnSoldiers()
-        {
-            Vector2 c = this.Camp.Center;
-
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-100f, -245f)), -MathHelper.PiOver2));      // top gate - left position
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+100f, -245f)), -MathHelper.PiOver2));      // top gate - right position
-
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+245f, -100f)), 0f));                       // right gate - top position
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+245f, +100f)), 0f));                       // right gate - bottom position
-
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-100f, +245f)), MathHelper.PiOver2));       // bottom gate - left position
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(+100f, +245f)), MathHelper.PiOver2));       // bottom gate - right position
-
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-245f, -100f)), MathHelper.Pi));            // left gate - top position
-            this.Add(Character.NewSoldier(this.Game, this, (c + new Vector2(-245f, +100f)), MathHelper.Pi));            // left gate - bottom position
-        }
-
         private void StartHoldout()
         {
-            this.spawnTimer = HoldoutSpawnInterval;
-
-            for (int i = 0; i < HoldoutZombies; i++)
-            {
-                this.SpawnHordeZombie();
-            }
+            this.Spawner.BeginHoldout();
 
             this.ShowNotice
             (
                 (
-                    (this.Mission.EvacCalledEarly)
-                    ? ("All survivors found! Hold out for the evac!")
+                    (this.Mission.EvacCalledEarly) 
+                    ? ("All survivors found! Hold out for the evac!") 
                     : ("FINAL HOLDOUT! Survive until the evac!")
-                ),
+                ), 
 
                 Color.Red
             );
-        }
-
-        /// <summary>Spawns a zombie in a ring around the camp (off-screen), already marching on the player or the camp.</summary>
-        private bool SpawnHordeZombie()
-        {
-            Rectangle inner = this.Bounds;
-            inner.Inflate(-40, -40);
-
-            for (int attempt = 0; attempt < 30; attempt++)
-            {
-                float angle = (float)(this.Random.NextDouble() * MathHelper.TwoPi);
-                float distance = 1000f + (float)(this.Random.NextDouble() * 400f);
-                Vector2 location = this.Camp.Center + (new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * distance);
-
-                if (!inner.Contains(location.ToPoint()) || this.IsNearBuilding(location))
-                {
-                    continue;       // the ring runs off the map at the top and bottom: try another angle
-                }
-
-                float speedMultiplier = (0.9f + (float)(this.Random.NextDouble() * 0.4f));       // varied, so they arrive in a stream, not a wall
-                Character zombie = Character.NewZombie(this.Game, this, location, this.RollZombieType(), speedMultiplier);
-                zombie.StartHunting(this.Random.Next(2) == 0);
-                this.Add(zombie);
-                return true;
-            }
-
-            return false;
         }
     }
 }

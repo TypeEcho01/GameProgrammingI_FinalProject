@@ -15,6 +15,7 @@ namespace GameProgrammingI_FinalProject.Util
 
         private static Texture2D circle;
         private static Texture2D pixel;
+        private static Texture2D softLight;
 
         /// <summary>
         /// A white, anti-aliased circle that fills a CircleSize x CircleSize texture.
@@ -50,6 +51,37 @@ namespace GameProgrammingI_FinalProject.Util
         }
 
         /// <summary>
+        /// A black texture that is clear in the middle and fades to dark at the edge. Drawn over the screen it
+        /// makes a pool of light around a point (used by the blackout event).
+        /// </summary>
+        public static Texture2D SoftLight(GraphicsDevice device)
+        {
+            if (softLight == null || softLight.IsDisposed || softLight.GraphicsDevice != device)
+            {
+                const int size = 128;
+                Color[] data = new Color[size * size];
+                float radius = size / 2f;
+
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        float dx = (x + 0.5f) - radius;
+                        float dy = (y + 0.5f) - radius;
+                        float t = MathHelper.Clamp(((float)Math.Sqrt((dx * dx) + (dy * dy)) / radius - 0.35f) / 0.65f, 0f, 1f);
+                        float alpha = (t * t * (3f - (2f * t))) * 0.93f;        // smoothstep, never fully black
+                        data[x + (y * size)] = new Color(0f, 0f, 0f, alpha);
+                    }
+                }
+
+                softLight = new Texture2D(device, size, size);
+                softLight.SetData(data);
+            }
+
+            return softLight;
+        }
+
+        /// <summary>
         /// A single white pixel. Stretch it to draw rectangles and lines.
         /// </summary>
         public static Texture2D Pixel(GraphicsDevice device)
@@ -76,6 +108,13 @@ namespace GameProgrammingI_FinalProject.Util
         public static void DrawRect(SpriteBatch sb, Texture2D pixel, Rectangle rect, Color color)
         {
             sb.Draw(pixel, rect, color);
+        }
+
+        /// <summary>Draws the shared circle texture centered on a point, diameter pixels wide.</summary>
+        public static void DrawDisc(SpriteBatch sb, Texture2D disc, Vector2 center, float diameter, Color color)
+        {
+            Vector2 origin = new Vector2(CircleSize / 2f, CircleSize / 2f);
+            sb.Draw(disc, center, null, color, 0f, origin, diameter / CircleSize, SpriteEffects.None, 0f);
         }
     }
 }

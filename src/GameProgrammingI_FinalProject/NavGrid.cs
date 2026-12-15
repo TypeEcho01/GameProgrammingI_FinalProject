@@ -41,7 +41,7 @@ namespace GameProgrammingI_FinalProject
             this.closedStamp = new int[count];
         }
 
-        public void Rebuild(List<Building> buildings)
+        public void Rebuild(IReadOnlyList<Building> buildings, IReadOnlyList<Rectangle> extraObstacles)
         {
             Array.Clear(this.blocked, 0, this.blocked.Length);
 
@@ -49,18 +49,31 @@ namespace GameProgrammingI_FinalProject
             {
                 foreach (Rectangle wall in building.Walls)
                 {
-                    int x0 = (Math.Max(0, wall.Left - Clearance) / CellSize);
-                    int x1 = Math.Min(this.cols - 1, (wall.Right + Clearance - 1) / CellSize);
-                    int y0 = (Math.Max(0, wall.Top - Clearance) / CellSize);
-                    int y1 = Math.Min(this.rows - 1, (wall.Bottom + Clearance - 1) / CellSize);
+                    this.MarkBlocked(wall);
+                }
+            }
 
-                    for (int y = y0; y <= y1; y++)
-                    {
-                        for (int x = x0; x <= x1; x++)
-                        {
-                            this.blocked[(y * this.cols) + x] = true;
-                        }
-                    }
+            if (extraObstacles != null)
+            {
+                foreach (Rectangle obstacle in extraObstacles)
+                {
+                    this.MarkBlocked(obstacle);
+                }
+            }
+        }
+
+        private void MarkBlocked(Rectangle obstacle)
+        {
+            int x0 = (Math.Max(0, obstacle.Left - Clearance) / CellSize);
+            int x1 = Math.Min(this.cols - 1, (obstacle.Right + Clearance - 1) / CellSize);
+            int y0 = (Math.Max(0, obstacle.Top - Clearance) / CellSize);
+            int y1 = Math.Min(this.rows - 1, (obstacle.Bottom + Clearance - 1) / CellSize);
+
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    this.blocked[(y * this.cols) + x] = true;
                 }
             }
         }

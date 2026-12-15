@@ -13,7 +13,7 @@ namespace GameProgrammingI_FinalProject
         private const float FollowSpeed = 8f;       // higher = snappier
 
         public Point ViewSize { get; set; }
-        public Rectangle WorldBounds { get; set; }
+        public Rectangle WorldBounds { get; private set; }
 
         /// <summary>The world point at the center of the screen.</summary>
         public Vector2 Position { get; private set; }

@@ -21,6 +21,7 @@ namespace GameProgrammingI_FinalProject
 
         public Rectangle Zone { get; private set; }
         public Vector2 Center => new Vector2(this.Zone.Center.X, this.Zone.Center.Y);
+        public IReadOnlyList<Rectangle> CollisionRects => this.keepOut;
 
         public Camp(Point center)
         {
@@ -36,11 +37,43 @@ namespace GameProgrammingI_FinalProject
             this.keepOut.Add(new Rectangle((cx + 130), (cy + 165), 140, 90));
             this.keepOut.Add(new Rectangle((cx + 205), (cy - 60),  56,  54));
             this.keepOut.Add(new Rectangle((cx - 250), (cy + 30),  26,  56));
+
+            // Sandbag rows are solid cover, not decoration.
+            this.keepOut.Add(new Rectangle(cx - 125, cy - 286, 50, 16));
+            this.keepOut.Add(new Rectangle(cx + 75,  cy - 286, 50, 16));
+            this.keepOut.Add(new Rectangle(cx - 125, cy + 270, 50, 16));
+            this.keepOut.Add(new Rectangle(cx + 75,  cy + 270, 50, 16));
+            this.keepOut.Add(new Rectangle(cx - 286, cy - 125, 16, 50));
+            this.keepOut.Add(new Rectangle(cx - 286, cy + 75,  16, 50));
+            this.keepOut.Add(new Rectangle(cx + 270, cy - 125, 16, 50));
+            this.keepOut.Add(new Rectangle(cx + 270, cy + 75,  16, 50));
+
+            // The chain-link fence is solid except for the four visible gates.
+            Rectangle fence = this.Zone;
+            fence.Inflate(-16, -16);
+            int halfGap = (int)(GateWidth / 2f);
+            int thickness = 8;
+            this.keepOut.Add(new Rectangle(fence.Left, fence.Top - (thickness / 2), fence.Center.X - halfGap - fence.Left, thickness));
+            this.keepOut.Add(new Rectangle(fence.Center.X + halfGap, fence.Top - (thickness / 2), fence.Right - (fence.Center.X + halfGap), thickness));
+            this.keepOut.Add(new Rectangle(fence.Left, fence.Bottom - (thickness / 2), fence.Center.X - halfGap - fence.Left, thickness));
+            this.keepOut.Add(new Rectangle(fence.Center.X + halfGap, fence.Bottom - (thickness / 2), fence.Right - (fence.Center.X + halfGap), thickness));
+            this.keepOut.Add(new Rectangle(fence.Left - (thickness / 2), fence.Top, thickness, fence.Center.Y - halfGap - fence.Top));
+            this.keepOut.Add(new Rectangle(fence.Left - (thickness / 2), fence.Center.Y + halfGap, thickness, fence.Bottom - (fence.Center.Y + halfGap)));
+            this.keepOut.Add(new Rectangle(fence.Right - (thickness / 2), fence.Top, thickness, fence.Center.Y - halfGap - fence.Top));
+            this.keepOut.Add(new Rectangle(fence.Right - (thickness / 2), fence.Center.Y + halfGap, thickness, fence.Bottom - (fence.Center.Y + halfGap)));
         }
 
         public bool Contains(Vector2 point)
         {
             return this.Zone.Contains(point.ToPoint());
+        }
+
+        /// <summary>True if the point is in the camp or within margin pixels of it.</summary>
+        public bool IsNear(Vector2 point, int margin)
+        {
+            Rectangle area = this.Zone;
+            area.Inflate(margin, margin);
+            return area.Contains(point.ToPoint());
         }
 
         public void Draw(SpriteBatch sb, Texture2D pixel, Texture2D disc)

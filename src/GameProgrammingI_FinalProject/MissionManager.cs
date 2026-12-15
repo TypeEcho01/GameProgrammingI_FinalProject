@@ -25,11 +25,9 @@ namespace GameProgrammingI_FinalProject
     /// </summary>
     public class MissionManager
     {
-        private const float TimeLimit = (60f * 6);          // seconds until the evac leaves (6:00)
-        private const float HoldoutTime = 60f;              // the final holdout starts when this many seconds are left
 
         private readonly GameWorld world;
-        private float evacAt = TimeLimit;
+        private float evacAt;
 
         public event Action HoldoutBegan;
 
@@ -45,7 +43,7 @@ namespace GameProgrammingI_FinalProject
 
         public MissionManager(GameWorld world)
         {
-            this.world = world;
+            this.world = world ?? throw new ArgumentNullException(nameof(world));
         }
 
         public void Reset()
@@ -53,7 +51,7 @@ namespace GameProgrammingI_FinalProject
             this.Result = MissionResult.InProgress;
             this.Fate = PlayerFate.Escaped;
             this.ElapsedTime = 0f;
-            this.evacAt = TimeLimit;
+            this.evacAt = this.world.Settings.TimeLimit;
             this.EvacCalledEarly = false;
             this.HoldoutStarted = false;
         }
@@ -74,7 +72,7 @@ namespace GameProgrammingI_FinalProject
                 return;
             }
 
-            // every survivor found, and everyone still alive is safe in the camp: skip ahead to the last minute
+            // Every survivor found and safely in camp: skip ahead to the final holdout window.
             if
             (
                 (!this.EvacCalledEarly)
@@ -85,14 +83,14 @@ namespace GameProgrammingI_FinalProject
             {
                 this.EvacCalledEarly = true;
 
-                if (this.TimeLeft > HoldoutTime)
+                if (this.TimeLeft > this.world.Settings.HoldoutTime)
                 {
-                    this.evacAt = (this.ElapsedTime + HoldoutTime);
+                    this.evacAt = (this.ElapsedTime + this.world.Settings.HoldoutTime);
                 }
             }
 
-            // the last minute: the horde comes
-            if ((!this.HoldoutStarted) && (this.TimeLeft <= HoldoutTime))
+            // The final holdout window: the horde comes.
+            if ((!this.HoldoutStarted) && (this.TimeLeft <= this.world.Settings.HoldoutTime))
             {
                 this.HoldoutStarted = true;
                 this.HoldoutBegan?.Invoke();

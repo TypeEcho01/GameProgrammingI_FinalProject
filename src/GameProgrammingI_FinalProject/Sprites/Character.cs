@@ -35,6 +35,7 @@ namespace GameProgrammingI_FinalProject.Sprites
         Player, 
         Zombie,
         Survivor,
+        Recruit,
         Soldier
     }
 
@@ -53,17 +54,17 @@ namespace GameProgrammingI_FinalProject.Sprites
     public class Character : DrawableSprite
     {
         // static
-        public static readonly Color[] SurvivorColors = 
+        private static readonly Color[] SurvivorColors = 
         [
             new(60,46,40), new(75,57,50), new(141, 85, 36), new(198, 134, 66),
             new(224, 172, 105), new(241, 194, 125), new(255, 219, 172), new(255,229,200)
         ];
 
-        public static readonly Random Random = new Random();
+        private static readonly Random Random = new Random();
 
-        public static readonly CharacterStatus NoneStatus = CharacterStatus.None;
-        public static readonly CharacterStatus NormalStatus = CharacterStatus.Normal;
-        public static readonly CharacterStatus DeadStatus = CharacterStatus.Dead;
+        private static readonly CharacterStatus NoneStatus = CharacterStatus.None;
+        private static readonly CharacterStatus NormalStatus = CharacterStatus.Normal;
+        private static readonly CharacterStatus DeadStatus = CharacterStatus.Dead;
 
 
         // declared after the statuses on purpose: static fields initialize in order.
@@ -77,6 +78,8 @@ namespace GameProgrammingI_FinalProject.Sprites
 
         private const float FollowStopDistance = 70f;       // survivors stop this far from the player
         private const float FollowResumeDistance = 100f;    // ...and only start walking again once you're this far away
+        private const float RecruitMoveSpeed = 130f;       // recruits follow a little slower than survivors
+        private const float RecruitPostSpeed = 135f;       // newly enlisted recruits walk to their post at a measured pace
 
 
         // tags
@@ -99,7 +102,10 @@ namespace GameProgrammingI_FinalProject.Sprites
         public GameWorld World { get; private set; }
         public float Radius { get; private set; }
 
-        public Weapon Weapon { get; private set; }          // only the player gets one for now
+        private Weapon? baseWeapon;                          // the gun it starts with (the player and soldiers have one)
+        public Weapon Weapon => (this.PowerUps.WeaponOverride ?? this.baseWeapon)!;     // a power-up gun replaces it while it lasts
+        public PowerUpSet PowerUps { get; } = new PowerUpSet();
+        public ZombieType ZombieType { get; private set; }
         public float ContactDamagePerSecond { get; private set; }
         public float SightRange { get; private set; }
         public Color Color { get; private set; }
@@ -128,9 +134,17 @@ namespace GameProgrammingI_FinalProject.Sprites
         public bool IsPlayerRole => (this.Role == Role.Player);
         public bool IsZombieRole => (this.Role == Role.Zombie);
         public bool IsSurvivorRole => (this.Role == Role.Survivor);
+        public bool IsRecruitRole => (this.Role == Role.Recruit);
         public bool IsSoldierRole => (this.Role == Role.Soldier);
+        public bool IsRecruitFollowing => (this.IsRecruitRole && this.recruitFollowing);
+        public Vector2 GuardPost => this.soldierPost;
+        public bool IsMovingToGuardPost => (this.IsSoldierRole && this.soldierMovingToPost);
 
         public bool IsRescued { get; private set; }         // a survivor that has reached the camp
+
+        // multipliers from power-ups (temporary) and perks (for the rest of the run)
+        public float DamageMultiplier => (this.PowerUps.DamageMultiplier * this.damageBonus);
+        public float SpeedMultiplier => (this.PowerUps.SpeedMultiplier * this.speedBonus);
 
         public Vector2 FacingDirection => new Vector2((float)Math.Cos(this.FacingAngle), (float)Math.Sin(this.FacingAngle));
 
@@ -146,12 +160,19 @@ namespace GameProgrammingI_FinalProject.Sprites
         private float wanderAngle;
         private float wanderTimer;
         private bool isWalking;
+        private bool recruitFollowing;
+        private bool soldierMovingToPost;
+        private Vector2 soldierPost;
+        private float soldierPostAngle;
         private Vector2 restPoint;
         private bool isHunting;
         private bool huntsPlayer;
         private readonly List<Vector2> path = new List<Vector2>();
         private float repathTimer;
         private bool contentLoaded;
+        private float damageBonus = 1f;
+        private float speedBonus = 1f;
+        private float powerUpDuration = 1f;
 
 
         private Character(Game game, GameWorld world, Team team, Role role, short health, float turnRate, float radius, float speed, Color color) : base(game)
@@ -183,12 +204,12 @@ namespace GameProgrammingI_FinalProject.Sprites
 
 
         // factories
-        public static Character NewPlayer(Game game, GameWorld world, Vector2 location)
+        public static Character NewPlayer(Game game, GameWorld world, Vector2 location, float maxHealthBonus = 0f)
         {
             Character player = new Character
             (
                 game, world, Team.Humans, Role.Player,
-                health: 100,
+                health: (short)(100f + maxHealthBonus),
                 turnRate: MathHelper.ToRadians(420f),   // the gun swings at a fixed speed toward the mouse
                 radius: 16f,
                 speed: 220f,
@@ -196,7 +217,7 @@ namespace GameProgrammingI_FinalProject.Sprites
             );
 
             player.Location = location;
-            player.Weapon = new Weapon(damage: 25f, range: 2000f, fireInterval: 0.18f);
+            player.baseWeapon = new Weapon(damage: 25f, range: 2000f, fireInterval: 0.18f);
             player.DrawOrder = 20;
 
             player.Activate();
@@ -243,6 +264,7 @@ namespace GameProgrammingI_FinalProject.Sprites
             );
 
             zombie.Location = location;
+            zombie.ZombieType = type;
             zombie.ContactDamagePerSecond = damagePerSecond;
             zombie.SightRange = 450f;
             zombie.FacingAngle = (float)((world.Random.NextDouble() * MathHelper.TwoPi) - MathHelper.Pi);
@@ -252,12 +274,12 @@ namespace GameProgrammingI_FinalProject.Sprites
             return zombie;
         }
 
-        public static Character NewSurvivor(Game game, GameWorld world, Vector2 location)
+        public static Character NewSurvivor(Game game, GameWorld world, Vector2 location, float healthMultiplier = 1f)
         {
             Character survivor = new Character
             (
                 game, world, Team.Humans, Role.Survivor,
-                health: 40,
+                health: (short)(40f * healthMultiplier),
                 turnRate: MathHelper.ToRadians(360f),
                 radius: 12f,
                 speed: 150f,
@@ -269,6 +291,26 @@ namespace GameProgrammingI_FinalProject.Sprites
 
             survivor.Activate();
             return survivor;
+        }
+
+        public static Character NewRecruit(Game game, GameWorld world, Vector2 location)
+        {
+            Character recruit = new Character
+            (
+                game, world, Team.Humans, Role.Recruit,
+                health: 60,
+                turnRate: MathHelper.ToRadians(360f),
+                radius: 12f,
+                speed: 150f,
+                color: new Color(70, 150, 245)
+            );
+
+            recruit.Location = location;
+            recruit.baseWeapon = new Weapon(damage: 12f, range: 600f, fireInterval: 0.72f);
+            recruit.SightRange = 420f;
+            recruit.DrawOrder = 15;
+            recruit.Activate();
+            return recruit;
         }
 
         public static Character NewSoldier(Game game, GameWorld world, Vector2 location, float facingAngle = 0f)
@@ -284,9 +326,10 @@ namespace GameProgrammingI_FinalProject.Sprites
             );
 
             soldier.Location = location;
+            soldier.soldierPost = location;
             soldier.FacingAngle = facingAngle;
             soldier.SightRange = 500f;
-            soldier.Weapon = new Weapon(damage: 20f, range: 600f, fireInterval: 0.5f);
+            soldier.baseWeapon = new Weapon(damage: 20f, range: 600f, fireInterval: 0.5f);
             soldier.DrawOrder = 15;
 
             soldier.Activate();
@@ -342,6 +385,8 @@ namespace GameProgrammingI_FinalProject.Sprites
 
             if (this.IsNormalStatus)
             {
+                this.PowerUps.Update(dt);
+
                 // What a character does is decided by its Role, not by its class.
                 switch (this.Role)
                 {
@@ -355,6 +400,10 @@ namespace GameProgrammingI_FinalProject.Sprites
 
                     case Role.Survivor:
                         this.UpdateSurvivor(dt);
+                        break;
+
+                    case Role.Recruit:
+                        this.UpdateRecruit(dt);
                         break;
 
                     case Role.Soldier:
@@ -439,7 +488,7 @@ namespace GameProgrammingI_FinalProject.Sprites
             }
 
             this.Direction = move;
-            this.Location += (move * this.Speed * dt);
+            this.Location += (move * this.Speed * this.SpeedMultiplier * dt);
             this.ClampToWorld();
 
             this.World.PushOutOfWalls(this);
@@ -534,11 +583,11 @@ namespace GameProgrammingI_FinalProject.Sprites
         {
             if (this.World.IsGameOver)
             {
-                this.Direction = Vector2.Zero;      // the mission is over: freeze the survivor
+                this.Direction = Vector2.Zero;
                 return;
             }
 
-            // reached the camp: stay there for good
+            // Rescued survivors remain safely inside the camp.
             if ((!this.IsRescued) && (this.World.Camp.Contains(this.Location)))
             {
                 this.IsRescued = true;
@@ -547,29 +596,56 @@ namespace GameProgrammingI_FinalProject.Sprites
 
             if (this.IsRescued)
             {
-                // walk to a spot inside the camp, then stand there
                 Vector2 toRest = (this.restPoint - this.Location);
                 float restDistance = toRest.Length();
-
                 if (restDistance > 6f)
                 {
                     this.TurnToward((float)Math.Atan2(toRest.Y, toRest.X), dt);
                     this.Direction = (toRest / restDistance);
-                    this.Location += (this.Direction * this.Speed * 0.6f * dt);
+                    this.Location += (this.Direction * this.Speed * this.SpeedMultiplier * 0.6f * dt);
                 }
                 return;
             }
 
-            Character leader = this.World.Player;
+            this.FollowPlayer(dt);
+        }
 
+        private void UpdateRecruit(float dt)
+        {
+            if (this.World.IsGameOver)
+            {
+                this.Direction = Vector2.Zero;
+                return;
+            }
+
+            // Recruits join the squad as soon as their building is opened. They keep
+            // their blue-green recruit identity and provide lighter covering fire while moving.
+            if (!this.recruitFollowing)
+            {
+                this.recruitFollowing = true;
+                this.World.NotifyRecruitFound();
+            }
+
+            this.ShootAtNearestEnemy(dt);
+
+            if (this.World.Camp.Contains(this.Location))
+            {
+                this.World.RecruitReachedCamp(this);
+                return;
+            }
+
+            this.FollowPlayer(dt, RecruitMoveSpeed, faceMovement: false);
+        }
+
+        private void FollowPlayer(float dt, float? movementSpeed = null, bool faceMovement = true)
+        {
+            Character leader = this.World.Player;
             if (!leader.IsNormalStatus)
             {
-                return;         // nobody left to follow
+                return;
             }
 
             float distance = Vector2.Distance(this.Location, leader.Location);
-
-            // two thresholds so they don't jitter at the edge of the follow distance
             if (distance > FollowResumeDistance)
             {
                 this.isWalking = true;
@@ -579,9 +655,8 @@ namespace GameProgrammingI_FinalProject.Sprites
                 this.isWalking = false;
             }
 
-            // head for the leader, or for an open door if a wall is in the way
             Vector2 toSteer = (this.PathAim(leader.Location, dt) - this.Location);
-            if (toSteer.LengthSquared() > 0.001f)
+            if (faceMovement && toSteer.LengthSquared() > 0.001f)
             {
                 this.TurnToward((float)Math.Atan2(toSteer.Y, toSteer.X), dt);
             }
@@ -589,11 +664,34 @@ namespace GameProgrammingI_FinalProject.Sprites
             if (this.isWalking && toSteer.LengthSquared() > 0.001f)
             {
                 this.Direction = Vector2.Normalize(toSteer);
-                this.Location += (this.Direction * this.Speed * dt);
-
+                this.Location += (this.Direction * (movementSpeed ?? this.Speed) * this.SpeedMultiplier * dt);
                 this.ClampToWorld();
                 this.World.PushOutOfWalls(this);
             }
+        }
+
+        /// <summary>Promotes a recruit to an armed guard, then walks them to their assigned camp post.</summary>
+        public void BecomeSoldier(Vector2 location, float facingAngle)
+        {
+            if (!this.IsRecruitRole || !this.IsNormalStatus)
+            {
+                return;
+            }
+
+            this.Role = Role.Soldier;
+            this.soldierPost = location;
+            this.soldierPostAngle = facingAngle;
+            this.soldierMovingToPost = true;
+            this.FacingAngle = (float)Math.Atan2(location.Y - this.Location.Y, location.X - this.Location.X);
+            this.Speed = RecruitPostSpeed;
+            this.TurnRate = MathHelper.ToRadians(300f);
+            this.Health = this.MaxHealth = 150f;
+            this.SightRange = 500f;
+            this.baseWeapon = new Weapon(damage: 12f, range: 600f, fireInterval: 0.72f);
+            // Keep the recruit's blue identity after enlistment; only their behavior changes.
+            this.isWalking = true;
+            this.Direction = Vector2.Zero;
+            this.path.Clear();
         }
 
         private void UpdateSoldier(float dt)
@@ -604,27 +702,67 @@ namespace GameProgrammingI_FinalProject.Sprites
                 return;
             }
 
+            if (this.soldierMovingToPost)
+            {
+                this.ShootAtNearestEnemy(dt);
+                Vector2 toPost = this.PathAim(this.soldierPost, dt) - this.Location;
+                float distance = toPost.Length();
+                if (distance <= 7f)
+                {
+                    this.soldierMovingToPost = false;
+                    this.Speed = 0f;
+                    this.Direction = Vector2.Zero;
+                    this.FacingAngle = this.soldierPostAngle;
+                    this.path.Clear();
+                }
+                else if (distance > 0.001f)
+                {
+                    this.TurnToward((float)Math.Atan2(toPost.Y, toPost.X), dt);
+                    this.Direction = Vector2.Normalize(toPost);
+                    this.Location += this.Direction * this.Speed * this.SpeedMultiplier * dt;
+                    this.ClampToWorld();
+                    this.World.PushOutOfWalls(this);
+                }
+                return;
+            }
+
+            this.ShootAtNearestEnemy(dt);
+        }
+
+        private void ShootAtNearestEnemy(float dt)
+        {
+            if (this.baseWeapon == null) { return; }
             this.Weapon.Update(dt);
 
             Character target = this.World.FindNearestEnemy(this, this.SightRange);
             if (target.IsNull)
             {
-                return;         // nothing to shoot: stand guard
+                // With no enemy in sight, armed recruits and guards scan the area
+                // instead of remaining frozen facing one direction.
+                if (this.IsRecruitRole || this.IsSoldierRole)
+                {
+                    this.wanderTimer -= dt;
+                    if (this.wanderTimer <= 0f)
+                    {
+                        this.wanderAngle = (float)((this.World.Random.NextDouble() * MathHelper.TwoPi) - MathHelper.Pi);
+                        this.wanderTimer = 1.2f + (float)(this.World.Random.NextDouble() * 2.0);
+                    }
+                    this.TurnToward(this.wanderAngle, dt);
+                }
+                return;
             }
 
-            Vector2 toTarget = (target.Location - this.Location);
+            this.wanderTimer = 0f;
+            Vector2 toTarget = target.Location - this.Location;
             float targetAngle = (float)Math.Atan2(toTarget.Y, toTarget.X);
             this.TurnToward(targetAngle, dt);
 
-            // only fire once the gun is lined up, and only if the shot isn't blocked by a wall
+            // Keep moving independently of aim, but fire only when lined up and unobstructed.
             float aimError = Math.Abs(MathHelper.WrapAngle(targetAngle - this.FacingAngle));
-            if (aimError < 0.05f)
+            if (aimError < 0.08f)
             {
                 RayHit hit = this.World.Raycast(this.Muzzle, this.FacingDirection, this.Weapon.Range, this);
-                if (hit.DidHit)
-                {
-                    this.Weapon.TryFire(this);
-                }
+                if (hit.DidHit) { this.Weapon.TryFire(this); }
             }
         }
 
@@ -698,6 +836,11 @@ namespace GameProgrammingI_FinalProject.Sprites
                 return 0f;
             }
 
+            if (this.PowerUps.IsShielded)
+            {
+                return 0f;          // the shield power-up soaks everything
+            }
+
             this.LastAttacker = ((attacker is not null) ? (attacker) : (Character.Null));
 
             this.hitFlash = HitFlashTime;
@@ -727,6 +870,50 @@ namespace GameProgrammingI_FinalProject.Sprites
             return other.TakeDamage(damage, this);
         }
 
+        public void Heal(float amount)
+        {
+            if (this.IsNormalStatus)
+            {
+                this.Health = Math.Min(this.MaxHealth, (this.Health + amount));
+            }
+        }
+
+        /// <summary>Picks up a power-up: instant ones happen now, the others run for a while.</summary>
+        public void ApplyPowerUp(PowerUpType type)
+        {
+            if (!this.IsNormalStatus)
+            {
+                return;
+            }
+
+            if (PowerUpCatalog.Get(type).Kind == PowerUpKind.Instant)
+            {
+                if (type == PowerUpType.Medkit)
+                {
+                    this.Heal(PowerUpCatalog.MedkitHealing);
+                    if (this.IsPlayerRole)
+                    {
+                        this.World.HealNearbyFriendlies(this.Location, PowerUpCatalog.MedkitHealing, 360f);
+                    }
+                }
+                return;
+            }
+
+            this.PowerUps.Add(type, this.powerUpDuration);
+            if (this.IsPlayerRole && (type == PowerUpType.SpeedBoost || type == PowerUpType.DoubleDamage))
+            {
+                this.World.ApplyPowerUpToFriendlies(type, this.powerUpDuration);
+            }
+        }
+
+        /// <summary>Permanent bonuses for the rest of the run (from perks).</summary>
+        public void SetBonuses(float damage, float speed, float powerUpDuration)
+        {
+            this.damageBonus = damage;
+            this.speedBonus = speed;
+            this.powerUpDuration = powerUpDuration;
+        }
+
         public void Die()
         {
             this.Health = 0;
@@ -740,6 +927,9 @@ namespace GameProgrammingI_FinalProject.Sprites
             {
                 case (Role.Survivor):
                     return Character.SurvivorColors[Character.Random.Next(Character.SurvivorColors.Length)];
+
+                case (Role.Recruit):
+                    return new Color(90, 190, 180);
 
                 default:
                     return Color.White;
@@ -790,21 +980,34 @@ namespace GameProgrammingI_FinalProject.Sprites
             switch (this.Role)
             {
                 case Role.Player:
+                    if (this.PowerUps.IsShielded)
+                    {
+                        this.DrawDisc(sb, this.Location, this.Radius * 2.8f, new Color(90, 150, 255) * 0.35f);      // shield bubble
+                    }
+
                     Shapes.DrawLine(sb, pixel, this.Location, this.Location + (facing * (this.Radius + 10f)), Color.Black * 0.7f, 3f);
                     this.DrawDisc(sb, this.Location, this.Radius * 1.0f, new Color(200, 225, 255));
                     break;
 
                 case Role.Soldier:
                     Shapes.DrawLine(sb, pixel, this.Location, this.Location + (facing * (this.Radius + 10f)), Color.Black * 0.7f, 3f);
-                    this.DrawDisc(sb, this.Location, this.Radius * 1.2f, new Color(50, 65, 30));
+                    this.DrawDisc(sb, this.Location, this.Radius * 1.2f,
+                        (this.Color == Color.White) ? new Color(50, 65, 30) : this.Color);
                     break;
 
                 case Role.Survivor:
                     this.DrawDisc
                     (
-                        sb, this.Location, (this.Radius * 0.9f), 
+                        sb, this.Location, (this.Radius * 0.9f),
                         this.Color
                     );
+                    break;
+
+                case Role.Recruit:
+                    // Recruits carry visible rifles just like the camp soldiers, while
+                    // their blue body color and slower weapon stats distinguish them.
+                    Shapes.DrawLine(sb, pixel, this.Location, this.Location + (facing * (this.Radius + 10f)), Color.Black * 0.7f, 3f);
+                    this.DrawDisc(sb, this.Location, this.Radius * 0.9f, this.Color);
                     break;
 
                 case Role.Zombie:
