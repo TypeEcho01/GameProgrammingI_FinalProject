@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -40,6 +40,7 @@ namespace GameProgrammingI_FinalProject
         public float SpawnInterval { get; }             // seconds between new zombies
         public float RunnerChance { get; }
         public float BruteChance { get; }
+        public float SpitterChance { get; }
 
         // the final holdout
         public int HoldoutZombies { get; }              // size of the first wave
@@ -69,6 +70,7 @@ namespace GameProgrammingI_FinalProject
             this.SpawnInterval = Math.Max(0.5f, 1.1f - (0.07f * m));
             this.RunnerChance = Math.Min(0.20f + (0.02f * m), 0.35f);
             this.BruteChance = Math.Min(0.15f + (0.015f * m), 0.28f);
+            this.SpitterChance = Math.Min(0.06f + (0.008f * m), 0.14f);
 
             this.HoldoutZombies = Math.Min(40 + (10 * m), 100);
             this.HoldoutSpawnInterval = Math.Max(0.35f, 0.6f - (0.03f * m));
@@ -100,6 +102,7 @@ namespace GameProgrammingI_FinalProject
             {
                 case ZombieType.Brute: return 0.18f;
                 case ZombieType.Runner: return 0.03f;
+                case ZombieType.Spitter: return 0.10f;
                 default: return 0.04f;
             }
         }
@@ -114,6 +117,7 @@ namespace GameProgrammingI_FinalProject
         {
             if (roll < this.RunnerChance) { return ZombieType.Runner; }
             if (roll < (this.RunnerChance + this.BruteChance)) { return ZombieType.Brute; }
+            if (roll < (this.RunnerChance + this.BruteChance + this.SpitterChance)) { return ZombieType.Spitter; }
             return ZombieType.Normal;
         }
     }

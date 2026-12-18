@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 
 using System;
 using System.Collections.Generic;
@@ -43,7 +43,8 @@ namespace GameProgrammingI_FinalProject.Sprites
     {
         Normal,
         Runner,
-        Brute
+        Brute,
+        Spitter
     }
 
     /// <summary>
@@ -173,6 +174,8 @@ namespace GameProgrammingI_FinalProject.Sprites
         private float damageBonus = 1f;
         private float speedBonus = 1f;
         private float powerUpDuration = 1f;
+        private float damageTakenMultiplier = 1f;
+        private float spitterShotTimer;
 
 
         private Character(Game game, GameWorld world, Team team, Role role, short health, float turnRate, float radius, float speed, Color color) : base(game)
@@ -245,6 +248,11 @@ namespace GameProgrammingI_FinalProject.Sprites
                 case ZombieType.Brute:
                     health = 150; speed = 60f; radius = 22f; damagePerSecond = 40f; turnDegrees = 140f;
                     color = new Color(45, 110, 100);
+                    break;
+
+                case ZombieType.Spitter:
+                    health = 42; speed = 62f; radius = 13f; damagePerSecond = 8f; turnDegrees = 170f;
+                    color = new Color(145, 205, 70);
                     break;
 
                 default:
@@ -518,6 +526,13 @@ namespace GameProgrammingI_FinalProject.Sprites
                 return;
             }
 
+            // During the final showdown, an intact camp gate can be battered down.
+            if (this.World.TryDamageCampGate(this, dt))
+            {
+                this.Direction = Vector2.Zero;
+                return;
+            }
+
             // Chase the closest enemy we can see, or whoever shot us.
             Character target = this.World.FindNearestEnemy(this, this.SightRange);
             if ((target.IsNull) && (!this.LastAttacker.IsNull) && (this.LastAttacker.IsNormalStatus))
@@ -529,6 +544,27 @@ namespace GameProgrammingI_FinalProject.Sprites
             if (!target.IsNull)
             {
                 Vector2 toTarget = (target.Location - this.Location);
+
+                // Spitters keep their distance and lob a slow acid glob toward nearby humans.
+                if (this.ZombieType == ZombieType.Spitter)
+                {
+                    float targetDistance = toTarget.Length();
+                    this.spitterShotTimer -= dt;
+                    if (targetDistance < 720f && targetDistance > 150f)
+                    {
+                        this.TurnToward((float)Math.Atan2(toTarget.Y, toTarget.X), dt);
+                        if (this.spitterShotTimer <= 0f)
+                        {
+                            this.World.SpawnAcidProjectile(this, target);
+                            this.spitterShotTimer = 2.8f;
+                        }
+                        speed = (targetDistance < 300f) ? -this.Speed * 0.65f : 0f;
+                        this.Direction = this.FacingDirection;
+                        this.Location += this.Direction * speed * dt;
+                        this.World.PushOutOfWalls(this);
+                        return;
+                    }
+                }
                 Vector2 toSteer = (this.PathAim(target.Location, dt) - this.Location);
                 this.TurnToward((float)Math.Atan2(toSteer.Y, toSteer.X), dt);
 
@@ -607,7 +643,14 @@ namespace GameProgrammingI_FinalProject.Sprites
                 return;
             }
 
-            this.FollowPlayer(dt);
+            if (Vector2.DistanceSquared(this.Location, this.World.Camp.Center) < (520f * 520f))
+            {
+                this.MoveTowardCamp(dt);
+            }
+            else
+            {
+                this.FollowPlayer(dt);
+            }
         }
 
         private void UpdateRecruit(float dt)
@@ -634,7 +677,27 @@ namespace GameProgrammingI_FinalProject.Sprites
                 return;
             }
 
-            this.FollowPlayer(dt, RecruitMoveSpeed, faceMovement: false);
+            if (Vector2.DistanceSquared(this.Location, this.World.Camp.Center) < (520f * 520f))
+            {
+                this.MoveTowardCamp(dt, RecruitMoveSpeed);
+            }
+            else
+            {
+                this.FollowPlayer(dt, RecruitMoveSpeed, faceMovement: false);
+            }
+        }
+
+        private void MoveTowardCamp(float dt, float? movementSpeed = null)
+        {
+            Vector2 goal = this.World.Camp.Center;
+            Vector2 toGoal = this.PathAim(goal, dt) - this.Location;
+            float distance = toGoal.Length();
+            if (distance <= 8f) return;
+            this.TurnToward((float)Math.Atan2(toGoal.Y, toGoal.X), dt);
+            this.Direction = Vector2.Normalize(toGoal);
+            this.Location += this.Direction * (movementSpeed ?? this.Speed) * this.SpeedMultiplier * dt;
+            this.ClampToWorld();
+            this.World.PushOutOfWalls(this);
         }
 
         private void FollowPlayer(float dt, float? movementSpeed = null, bool faceMovement = true)
@@ -845,6 +908,7 @@ namespace GameProgrammingI_FinalProject.Sprites
 
             this.hitFlash = HitFlashTime;
 
+            damage *= this.damageTakenMultiplier;
             float newHealth = (this.Health - damage);
 
             if (newHealth <= 0)
@@ -907,11 +971,12 @@ namespace GameProgrammingI_FinalProject.Sprites
         }
 
         /// <summary>Permanent bonuses for the rest of the run (from perks).</summary>
-        public void SetBonuses(float damage, float speed, float powerUpDuration)
+        public void SetBonuses(float damage, float speed, float powerUpDuration, float damageTaken = 1f)
         {
             this.damageBonus = damage;
             this.speedBonus = speed;
             this.powerUpDuration = powerUpDuration;
+            this.damageTakenMultiplier = damageTaken;
         }
 
         public void Die()

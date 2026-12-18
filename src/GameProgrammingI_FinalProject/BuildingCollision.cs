@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -67,12 +67,17 @@ namespace GameProgrammingI_FinalProject
             distance = maxDistance;
             bool hit = false;
 
-            foreach (Rectangle wall in this.AllWalls())
+            // Camp props, sandbags and fences stop bodies, not bullets. Only building
+            // walls/closed doors block weapon line-of-fire.
+            foreach (Building building in this.buildings)
             {
-                if (RayHitsRect(origin, direction, wall, out float wallDistance) && wallDistance < distance)
+                foreach (Rectangle wall in building.Walls)
                 {
-                    distance = wallDistance;
-                    hit = true;
+                    if (RayHitsRect(origin, direction, wall, out float wallDistance) && wallDistance < distance)
+                    {
+                        distance = wallDistance;
+                        hit = true;
+                    }
                 }
             }
 
@@ -84,6 +89,11 @@ namespace GameProgrammingI_FinalProject
         {
             foreach (Rectangle wall in this.AllWalls())
             {
+                if (!character.IsZombieRole && this.camp.IsGate(wall))
+                {
+                    continue;
+                }
+
                 Rectangle near = wall;
                 near.Inflate((int)character.Radius + 2, (int)character.Radius + 2);
                 if (!near.Contains(character.Location.ToPoint()))

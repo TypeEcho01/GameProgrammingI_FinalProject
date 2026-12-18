@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace GameProgrammingI_FinalProject
 {
@@ -35,6 +35,7 @@ namespace GameProgrammingI_FinalProject
         public PlayerFate Fate { get; private set; }
         public float ElapsedTime { get; private set; }
         public bool HoldoutStarted { get; private set; }
+        public bool HasStarted { get; private set; }
         public bool EvacCalledEarly { get; private set; }
 
         public bool IsOver => (this.Result != MissionResult.InProgress);
@@ -54,11 +55,12 @@ namespace GameProgrammingI_FinalProject
             this.evacAt = this.world.Settings.TimeLimit;
             this.EvacCalledEarly = false;
             this.HoldoutStarted = false;
+            this.HasStarted = false;
         }
 
         public void Update(float dt)
         {
-            if (this.IsOver)
+            if (this.IsOver || !this.HasStarted)
             {
                 return;
             }
@@ -100,6 +102,15 @@ namespace GameProgrammingI_FinalProject
             if (this.TimeLeft <= 0f)
             {
                 this.End(this.world.Camp.Contains(this.world.Player.Location) ? PlayerFate.Escaped : PlayerFate.LeftBehind);
+            }
+        }
+
+        public void StartClock()
+        {
+            if (!this.HasStarted && !this.IsOver)
+            {
+                this.HasStarted = true;
+                this.world.StartMissionThreats();
             }
         }
 

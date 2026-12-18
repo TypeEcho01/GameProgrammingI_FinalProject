@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -12,7 +12,9 @@ namespace GameProgrammingI_FinalProject
         RunnerStampede,     // a pack of fast zombies from one direction
         Siren,              // every zombie on the map starts hunting
         SupplyDrop,         // power-ups on the ground, guarded by zombies
-        Blackout            // the lights go out; you can only see close by
+        Blackout,           // the lights go out; you can only see close by
+        SpitterAmbush,      // a ring of spitters appears around the player
+        EmergencyCache      // an extra cache of supplies appears
     }
 
     /// <summary>
@@ -56,6 +58,8 @@ namespace GameProgrammingI_FinalProject
                 case GameEventType.RunnerStampede: return "RUNNER STAMPEDE";
                 case GameEventType.Siren: return "SIREN";
                 case GameEventType.SupplyDrop: return "SUPPLY DROP";
+                case GameEventType.SpitterAmbush: return "SPITTER AMBUSH";
+                case GameEventType.EmergencyCache: return "EMERGENCY CACHE";
                 default: return "BLACKOUT";
             }
         }
@@ -68,6 +72,8 @@ namespace GameProgrammingI_FinalProject
                 case GameEventType.RunnerStampede: return "RUNNER STAMPEDE! They are fast!";
                 case GameEventType.Siren: return "A siren wails: every zombie is coming!";
                 case GameEventType.SupplyDrop: return "SUPPLY DROP! Grab the crates (guarded)!";
+                case GameEventType.SpitterAmbush: return "SPITTER AMBUSH! Acid attackers incoming!";
+                case GameEventType.EmergencyCache: return "EMERGENCY CACHE! Extra supplies nearby!";
                 default: return "BLACKOUT! You can barely see...";
             }
         }
@@ -79,6 +85,11 @@ namespace GameProgrammingI_FinalProject
             this.SupplyDropLocation = null;
             this.last = null;
             this.dropPickups.Clear();
+            this.nextEventIn = this.world.Settings.FirstEventDelay;
+        }
+
+        public void BeginMission()
+        {
             this.nextEventIn = this.world.Settings.FirstEventDelay;
         }
 
@@ -209,6 +220,26 @@ namespace GameProgrammingI_FinalProject
                 case GameEventType.SupplyDrop:
                     this.TimeLeft = SupplyDropTime;
                     this.StartSupplyDrop();
+                    break;
+
+                case GameEventType.SpitterAmbush:
+                    this.TimeLeft = 10f;
+                    for (int i = 0; i < 8 + this.world.Settings.MissionNumber; i++)
+                        spawner.SpawnHordeAround(player, 780f, 980f, ZombieType.Spitter, true);
+                    break;
+
+                case GameEventType.EmergencyCache:
+                    this.TimeLeft = 28f;
+                    Vector2 cache = player + new Vector2(220f, -160f);
+                    cache.X = MathHelper.Clamp(cache.X, 80f, GameWorld.MapWidth - 80f);
+                    cache.Y = MathHelper.Clamp(cache.Y, 80f, GameWorld.MapHeight - 80f);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float a = MathHelper.TwoPi * i / 5f;
+                        this.world.Pickups.Spawn(PowerUpCatalog.Roll(this.world.Random),
+                            cache + new Vector2((float)Math.Cos(a), (float)Math.Sin(a)) * 38f, 28f);
+                    }
+                    this.world.Spawner.SpawnZombiesAround(cache, 120f, 260f, 5 + this.world.Settings.MissionNumber);
                     break;
 
                 default:    // Blackout

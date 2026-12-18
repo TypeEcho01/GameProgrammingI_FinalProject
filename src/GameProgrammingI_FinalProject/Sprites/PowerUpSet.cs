@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace GameProgrammingI_FinalProject.Sprites
@@ -117,7 +117,11 @@ namespace GameProgrammingI_FinalProject.Sprites
                 switch (power.Type)
                 {
                     case PowerUpType.SpeedBoost:
-                        this.SpeedMultiplier = 1.5f;
+                        this.SpeedMultiplier = Math.Max(this.SpeedMultiplier, 1.5f);
+                        break;
+
+                    case PowerUpType.Adrenaline:
+                        this.SpeedMultiplier = Math.Max(this.SpeedMultiplier, 1.8f);
                         break;
 
                     case PowerUpType.DoubleDamage:

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 using GameProgrammingI_FinalProject.Util;
 using Microsoft.Xna.Framework;
@@ -15,13 +15,36 @@ namespace GameProgrammingI_FinalProject
     public class Camp
     {
         private readonly List<Rectangle> keepOut = new List<Rectangle>();
+        private readonly List<CampGate> gates = new List<CampGate>();
 
+        public sealed class CampGate
+        {
+            public Rectangle Bounds { get; }
+            public float Health { get; private set; } = 350f;
+            public float MaxHealth => 350f;
+            public bool IsDestroyed => Health <= 0f;
+            public CampGate(Rectangle bounds) { Bounds = bounds; }
+            public void Damage(float amount) { if (!IsDestroyed) Health = Math.Max(0f, Health - amount); }
+            public void Repair() { Health = MaxHealth; }
+        }
+
+        public IReadOnlyList<CampGate> Gates => this.gates;
         public const int Size = 640;
         private const float GateWidth = 130f;
 
         public Rectangle Zone { get; private set; }
         public Vector2 Center => new Vector2(this.Zone.Center.X, this.Zone.Center.Y);
         public IReadOnlyList<Rectangle> CollisionRects => this.keepOut;
+        public IReadOnlyList<Rectangle> NavigationRects
+        {
+            get
+            {
+                List<Rectangle> result = new List<Rectangle>();
+                foreach (Rectangle rect in this.keepOut)
+                    if (!this.IsGate(rect)) result.Add(rect);
+                return result;
+            }
+        }
 
         public Camp(Point center)
         {
@@ -61,6 +84,53 @@ namespace GameProgrammingI_FinalProject
             this.keepOut.Add(new Rectangle(fence.Left - (thickness / 2), fence.Center.Y + halfGap, thickness, fence.Bottom - (fence.Center.Y + halfGap)));
             this.keepOut.Add(new Rectangle(fence.Right - (thickness / 2), fence.Top, thickness, fence.Center.Y - halfGap - fence.Top));
             this.keepOut.Add(new Rectangle(fence.Right - (thickness / 2), fence.Center.Y + halfGap, thickness, fence.Bottom - (fence.Center.Y + halfGap)));
+
+            // Four independent blast gates occupy the visual openings. They are collision
+            // barriers for zombies only; humans can walk through them freely.
+            this.AddGate(new Rectangle(fence.Center.X - halfGap, fence.Top - 5, (int)GateWidth, 10));
+            this.AddGate(new Rectangle(fence.Center.X - halfGap, fence.Bottom - 5, (int)GateWidth, 10));
+            this.AddGate(new Rectangle(fence.Left - 5, fence.Center.Y - halfGap, 10, (int)GateWidth));
+            this.AddGate(new Rectangle(fence.Right - 5, fence.Center.Y - halfGap, 10, (int)GateWidth));
+        }
+
+        private void AddGate(Rectangle bounds)
+        {
+            CampGate gate = new CampGate(bounds);
+            this.gates.Add(gate);
+            this.keepOut.Add(bounds);
+        }
+
+        public void ResetGates()
+        {
+            foreach (CampGate gate in this.gates)
+            {
+                gate.Repair();
+                if (!this.keepOut.Contains(gate.Bounds)) this.keepOut.Add(gate.Bounds);
+            }
+        }
+
+        public bool IsGate(Rectangle rect)
+        {
+            foreach (CampGate gate in this.gates)
+                if (gate.Bounds == rect) return true;
+            return false;
+        }
+
+        public bool DamageGateNear(Vector2 location, float damage, float reach)
+        {
+            foreach (CampGate gate in this.gates)
+            {
+                if (gate.IsDestroyed) continue;
+                Rectangle area = gate.Bounds;
+                area.Inflate((int)reach, (int)reach);
+                if (area.Contains(location.ToPoint()))
+                {
+                    gate.Damage(damage);
+                    if (gate.IsDestroyed) this.keepOut.Remove(gate.Bounds);
+                    return true;
+                }
+            }
+            return false;
         }
 
         public bool Contains(Vector2 point)
@@ -122,6 +192,20 @@ namespace GameProgrammingI_FinalProject
             DrawFence(sb, pixel, topRight, bottomRight);
             DrawFence(sb, pixel, bottomRight, bottomLeft);
             DrawFence(sb, pixel, bottomLeft, topLeft);
+
+            foreach (CampGate gate in this.gates)
+            {
+                if (gate.IsDestroyed) continue;
+                Rectangle b = gate.Bounds;
+                Color gateColor = (gate.Health < gate.MaxHealth * 0.35f) ? Color.OrangeRed : new Color(210, 180, 95);
+                Shapes.DrawRect(sb, pixel, b, gateColor);
+                Shapes.DrawRect(sb, pixel, new Rectangle(b.X + 3, b.Y + 3, Math.Max(1, b.Width - 6), Math.Max(1, b.Height - 6)), new Color(90, 75, 48));
+                float ratio = gate.Health / gate.MaxHealth;
+                Rectangle health = b.Width > b.Height
+                    ? new Rectangle(b.X, b.Y - 9, (int)(b.Width * ratio), 4)
+                    : new Rectangle(b.X - 9, b.Y, 4, (int)(b.Height * ratio));
+                Shapes.DrawRect(sb, pixel, health, Color.LimeGreen);
+            }
 
             // sandbags flanking each gate
             DrawSandbags(sb, pixel, new Rectangle(cx - 125, fence.Top + 18, 50, 16));

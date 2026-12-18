@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -91,7 +91,7 @@ namespace GameProgrammingI_FinalProject
                 }
             }
 
-            this.Nav.Rebuild(this.buildings, this.camp.CollisionRects);
+            this.Nav.Rebuild(this.buildings, this.camp.NavigationRects);
         }
 
 
@@ -133,7 +133,7 @@ namespace GameProgrammingI_FinalProject
                 {
                     nearest.OpenDoor();
                     nearest.MarkSearched();
-                    this.Nav.Rebuild(this.buildings, this.camp.CollisionRects);         // the open door is now a gap
+                    this.Nav.Rebuild(this.buildings, this.camp.NavigationRects);         // the open door is now a gap
 
                     this.DoorTarget = null;
                     this.SearchProgress = 0f;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -14,7 +14,8 @@ namespace GameProgrammingI_FinalProject
         SpeedBoost,
         DoubleDamage,
         Shield,
-        Medkit
+        Medkit,
+        Adrenaline
     }
 
     public enum PowerUpKind
@@ -63,6 +64,7 @@ namespace GameProgrammingI_FinalProject
             new PowerUpInfo(PowerUpType.DoubleDamage,  "Double Damage",  PowerUpKind.Buff,    15f, new Color(255, 70, 70),   2),
             new PowerUpInfo(PowerUpType.Shield,        "Shield",         PowerUpKind.Buff,     8f, new Color(90, 150, 255),  2),
             new PowerUpInfo(PowerUpType.Medkit,        "Medkit",         PowerUpKind.Instant,  0f, new Color(80, 230, 120),  3),
+            new PowerUpInfo(PowerUpType.Adrenaline,    "Adrenaline",     PowerUpKind.Buff,    12f, new Color(255, 150, 35), 2),
         ];
 
         public static IReadOnlyList<PowerUpInfo> All => all;

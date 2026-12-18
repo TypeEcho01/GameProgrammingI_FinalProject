@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace GameProgrammingI_FinalProject
@@ -10,7 +10,9 @@ namespace GameProgrammingI_FinalProject
         Marksman,
         Locksmith,
         Scavenger,
-        Medic
+        Medic,
+        Hardened,
+        Adrenaline
     }
 
     public sealed class PerkInfo
@@ -41,6 +43,8 @@ namespace GameProgrammingI_FinalProject
             new PerkInfo(PerkType.Locksmith, "Locksmith", "Doors open 25% faster."),
             new PerkInfo(PerkType.Scavenger, "Scavenger", "Power-ups last 30% longer and zombies drop them 50% more often."),
             new PerkInfo(PerkType.Medic,     "Medic",     "Rescued survivors have 50% more health."),
+            new PerkInfo(PerkType.Hardened,  "Hardened",  "Take 15% less damage."),
+            new PerkInfo(PerkType.Adrenaline,"Adrenaline","Move 6% faster."),
         ];
 
         public static IReadOnlyList<PerkInfo> All => all;
@@ -71,6 +75,7 @@ namespace GameProgrammingI_FinalProject
         public float PowerUpDurationMultiplier { get; private set; } = 1f;
         public float DropChanceMultiplier { get; private set; } = 1f;
         public float SurvivorHealthMultiplier { get; private set; } = 1f;
+        public float DamageTakenMultiplier { get; private set; } = 1f;
 
         public PerkEffects(IEnumerable<PerkType> perks)
         {
@@ -84,6 +89,8 @@ namespace GameProgrammingI_FinalProject
                     case PerkType.Locksmith: this.DoorTimeMultiplier = Math.Max(0.4f, (this.DoorTimeMultiplier * 0.75f)); break;
                     case PerkType.Scavenger: this.PowerUpDurationMultiplier *= 1.3f; this.DropChanceMultiplier *= 1.5f; break;
                     case PerkType.Medic: this.SurvivorHealthMultiplier *= 1.5f; break;
+                    case PerkType.Hardened: this.DamageTakenMultiplier *= 0.85f; break;
+                    case PerkType.Adrenaline: this.SpeedMultiplier *= 1.06f; break;
                 }
             }
         }

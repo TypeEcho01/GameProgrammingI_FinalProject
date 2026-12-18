@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -52,6 +52,11 @@ namespace GameProgrammingI_FinalProject
             int guards = Math.Max(0, Math.Min(GuardPostCount, garrison));
             this.SpawnGuards(guards);
 
+            // Initial zombies are intentionally delayed until the player leaves camp.
+        }
+
+        public void SpawnInitialZombies()
+        {
             for (int i = 0; i < this.world.Settings.InitialZombies; i++)
             {
                 this.SpawnZombie();

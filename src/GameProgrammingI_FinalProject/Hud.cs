@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 using GameProgrammingI_FinalProject.Sprites;
 using GameProgrammingI_FinalProject.Util;
@@ -73,7 +73,11 @@ namespace GameProgrammingI_FinalProject
             this.DrawRunStats(viewport);
 
             // evac countdown (top center)
-            if (!this.world.IsGameOver)
+            if (!this.world.IsGameOver && !this.world.MissionStarted)
+            {
+                this.DrawCentered("LEAVE THE CAMP TO START THE MISSION", viewport, 12f, Color.LightGreen);
+            }
+            else if (!this.world.IsGameOver)
             {
                 TimeSpan left = TimeSpan.FromSeconds(Math.Ceiling(this.world.TimeLeft));
 
@@ -176,7 +180,7 @@ namespace GameProgrammingI_FinalProject
             int panelX = 12;
             int panelY = 12;
             int panelWidth = 440;
-            int panelHeight = 122;
+            int panelHeight = 94;
             Rectangle panel = new Rectangle(panelX, panelY, panelWidth, panelHeight);
 
             Shapes.DrawRect(this.spriteBatch, this.pixel, panel, Color.Black * 0.78f);
@@ -189,21 +193,30 @@ namespace GameProgrammingI_FinalProject
             int tileWidth = 102;
             int tileHeight = 39;
             int startX = panel.X + 8;
-            int row1Y = panel.Y + 29;
-            int row2Y = panel.Y + 72;
+            int rowY = panel.Y + 29;
             int stepX = 106;
 
-            this.DrawStatTile(startX + (0 * stepX), row1Y, tileWidth, tileHeight, "KILLS", this.world.Kills.ToString(), Color.Gold);
-            this.DrawStatTile(startX + (1 * stepX), row1Y, tileWidth, tileHeight, "ZOMBIES", this.world.ZombieCount.ToString(), Color.OrangeRed);
-            this.DrawStatTile(startX + (2 * stepX), row1Y, tileWidth, tileHeight, "SOLDIERS", this.world.GuardsAlive + "/8", this.world.GuardsAlive <= 2 ? Color.OrangeRed : Color.LightGreen);
-            this.DrawStatTile(startX + (3 * stepX), row1Y, tileWidth, tileHeight, "FOLLOWING", following.ToString(), Color.LightGreen,
-                string.Format("S:{0}  R:{1}", this.world.SurvivorsFollowing, this.world.RecruitsFollowing));
+            // Immediate combat/squad information stays prominent.
+            this.DrawStatTile(startX + (0 * stepX), rowY, tileWidth, tileHeight, "KILLS", this.world.Kills.ToString(), Color.Gold);
+            this.DrawStatTile(startX + (1 * stepX), rowY, tileWidth, tileHeight, "SOLDIERS", this.world.GuardsAlive + "/8", this.world.GuardsAlive <= 2 ? Color.OrangeRed : Color.LightGreen);
+            this.DrawStatTile(startX + (2 * stepX), rowY, tileWidth, tileHeight, "FOLLOWING", following.ToString(), Color.LightGreen,
+                string.Format("S:{0} R:{1}", this.world.SurvivorsFollowing, this.world.RecruitsFollowing));
+            this.DrawStatTile(startX + (3 * stepX), rowY, tileWidth, tileHeight, "RESCUED", this.world.SurvivorsRescued.ToString(), Color.Cyan);
 
-            this.DrawStatTile(startX + (0 * stepX), row2Y, tileWidth, tileHeight, "RESCUED", this.world.SurvivorsRescued.ToString(), Color.Cyan);
-            this.DrawStatTile(startX + (1 * stepX), row2Y, tileWidth, tileHeight, "LOST", this.world.SurvivorsDead.ToString(), this.world.SurvivorsDead > 0 ? Color.OrangeRed : Color.LightGray);
-            this.DrawStatTile(startX + (2 * stepX), row2Y, tileWidth, tileHeight, "RECRUITS LEFT", this.world.RecruitsRemaining.ToString(), Color.LightGreen,
-                "of " + this.world.TotalRecruits);
-            this.DrawStatTile(startX + (3 * stepX), row2Y, tileWidth, tileHeight, "BUILDINGS", this.world.BuildingsSearched + "/" + this.world.BuildingCount, Color.White);
+            // Secondary mission bookkeeping is deliberately smaller and visually quieter.
+            float gateHealth = 0f;
+            float gateMaximum = 0f;
+            foreach (Camp.CampGate gate in this.world.Camp.Gates)
+            {
+                gateHealth += gate.Health;
+                gateMaximum += gate.MaxHealth;
+            }
+            int gatePercent = gateMaximum > 0f ? (int)Math.Round(100f * gateHealth / gateMaximum) : 100;
+            string details = string.Format("Z {0} | Recruits {1}/{2} | Buildings {3}/{4} | Lost {5} | Gates {6}%",
+                this.world.ZombieCount, this.world.RecruitsRemaining, this.world.TotalRecruits,
+                this.world.BuildingsSearched, this.world.BuildingCount, this.world.SurvivorsDead, gatePercent);
+            this.spriteBatch.DrawString(this.font, details, new Vector2(panel.X + 10, panel.Y + 72), Color.LightGray,
+                0f, Vector2.Zero, 0.62f, SpriteEffects.None, 0f);
         }
 
         private void DrawStatTile(int x, int y, int width, int height, string label, string value, Color valueColor, string detail = null)
@@ -224,11 +237,30 @@ namespace GameProgrammingI_FinalProject
             }
         }
 
+
         private void DrawCentered(string message, Viewport viewport, float y, Color color)
         {
-            Vector2 size = this.font.MeasureString(message);
-            this.spriteBatch.DrawString(this.font, message, new Vector2(((viewport.Width - size.X) / 2f), y), color);
+            // Remove characters that are not supported by the loaded font.
+            string safeMessage = "";
+
+            foreach (char c in message)
+            {
+                if (this.font.Characters.Contains(c))
+                {
+                    safeMessage += c;
+                }
+            }
+
+            Vector2 size = this.font.MeasureString(safeMessage);
+
+            this.spriteBatch.DrawString(
+                this.font,
+                safeMessage,
+                new Vector2((viewport.Width - size.X) / 2f, y),
+                color
+            );
         }
+
 
         /// <summary>Compact, persistent display of permanent perks collected this run.</summary>
         private void DrawPerkHud(Viewport viewport)

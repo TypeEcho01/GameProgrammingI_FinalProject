@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using GameProgrammingI_FinalProject.Sprites;
@@ -71,6 +71,7 @@ namespace GameProgrammingI_FinalProject
         /// <summary>You got on the helicopter with at least one survivor: the run continues to the next mission.</summary>
         public bool MissionCleared => (this.IsGameOver && (this.Fate == PlayerFate.Escaped) && (this.SurvivorsRescued >= 1));
         public bool HoldoutActive => this.Mission.HoldoutActive;
+        public bool MissionStarted => this.Mission.HasStarted;
 
 
         private readonly List<Character> characters = new List<Character>();
@@ -280,6 +281,16 @@ namespace GameProgrammingI_FinalProject
 
 
         private readonly List<Tracer> tracers = new List<Tracer>();
+        private readonly List<AcidProjectile> acidProjectiles = new List<AcidProjectile>();
+
+        private sealed class AcidProjectile
+        {
+            public Vector2 Location;
+            public Vector2 Velocity;
+            public float Damage;
+            public float Life = 5f;
+            public float Radius = 10f;
+        }
 
         private SpriteBatch spriteBatch;
         private Texture2D pixel;
@@ -339,6 +350,7 @@ namespace GameProgrammingI_FinalProject
         public void StartMission(int missionNumber, PerkEffects perks, int garrison = 0)
         {
             this.Settings = MissionSettings.ForMission(missionNumber);
+            this.Camp.ResetGates();
             this.Perks = (perks ?? PerkEffects.None);
 
             this.Buildings.SearchTimeMultiplier = this.Perks.DoorTimeMultiplier;
@@ -349,6 +361,7 @@ namespace GameProgrammingI_FinalProject
                 this.Remove(this.characters[i]);
             }
             this.tracers.Clear();
+            this.acidProjectiles.Clear();
             this.Pickups.Reset();
 
             this.NoticeTimer = 0f;
@@ -368,11 +381,23 @@ namespace GameProgrammingI_FinalProject
             this.Spawner.Reset();
 
             Character player = Character.NewPlayer(this.Game, this, this.Camp.Center, this.Perks.MaxHealthBonus);
-            player.SetBonuses(this.Perks.DamageMultiplier, this.Perks.SpeedMultiplier, this.Perks.PowerUpDurationMultiplier);
+            player.SetBonuses(this.Perks.DamageMultiplier, this.Perks.SpeedMultiplier, this.Perks.PowerUpDurationMultiplier, this.Perks.DamageTakenMultiplier);
             this.Player = this.Add(player);
             this.Camera.SnapTo(this.Player.Location);
 
             this.Spawner.SpawnStartingForces(garrison);
+        }
+
+        public bool TryDamageCampGate(Character zombie, float dt)
+        {
+            if (!this.Mission.HoldoutStarted || !zombie.IsZombieRole) return false;
+            return this.Camp.DamageGateNear(zombie.Location, 42f * dt, zombie.Radius + 18f);
+        }
+
+        public void StartMissionThreats()
+        {
+            this.Spawner.SpawnInitialZombies();
+            this.Events.BeginMission();
         }
 
         public void NotifyRecruitFound()
@@ -538,6 +563,127 @@ namespace GameProgrammingI_FinalProject
             return (origin + (direction * end));
         }
 
+
+        public void SpawnAcidProjectile(Character spitter, Character target)
+        {
+            // Don't fire if a wall or camp obstacle blocks the line of sight.
+            if (this.IsWallBetween(spitter.Location, target.Location))
+            {
+                return;
+            }
+
+            // Don't fire across the camp boundary.
+            // Check points along the firing path to detect crossing the camp perimeter.
+            Vector2 delta = target.Location - spitter.Location;
+            float distance = delta.Length();
+
+            if (distance < 0.001f)
+            {
+                return;
+            }
+
+            const float checkSpacing = 12f;
+            int checks = (int)Math.Ceiling(distance / checkSpacing);
+
+            bool startInsideCamp = this.Camp.Contains(spitter.Location);
+
+            for (int i = 1; i <= checks; i++)
+            {
+                float amount = i / (float)checks;
+                Vector2 point = spitter.Location + delta * amount;
+
+                if (this.Camp.Contains(point) != startInsideCamp)
+                {
+                    return;
+                }
+            }
+
+            delta.Normalize();
+
+            this.acidProjectiles.Add(new AcidProjectile
+            {
+                Location = spitter.Location + delta * (spitter.Radius + 8f),
+                Velocity = delta * 185f,
+                Damage = 22f
+            });
+        }
+
+
+
+        private void UpdateAcidProjectiles(float dt)
+        {
+            for (int i = this.acidProjectiles.Count - 1; i >= 0; i--)
+            {
+                AcidProjectile projectile = this.acidProjectiles[i];
+
+                Vector2 previousLocation = projectile.Location;
+                Vector2 nextLocation = previousLocation + projectile.Velocity * dt;
+
+                projectile.Life -= dt;
+
+                bool remove = projectile.Life <= 0f
+                    || !this.Bounds.Contains(nextLocation.ToPoint());
+
+                // Remove the projectile if its movement crosses a wall.
+                if (!remove && this.IsWallBetween(previousLocation, nextLocation))
+                {
+                    remove = true;
+                }
+
+                // Remove it if it crosses the camp perimeter.
+                if (!remove)
+                {
+                    const float checkSpacing = 8f;
+
+                    Vector2 movement = nextLocation - previousLocation;
+                    float distance = movement.Length();
+
+                    int checks = Math.Max(1, (int)Math.Ceiling(distance / checkSpacing));
+
+                    bool startInsideCamp = this.Camp.Contains(previousLocation);
+
+                    for (int step = 1; step <= checks; step++)
+                    {
+                        float amount = step / (float)checks;
+                        Vector2 point = previousLocation + movement * amount;
+
+                        if (this.Camp.Contains(point) != startInsideCamp)
+                        {
+                            remove = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!remove)
+                {
+                    projectile.Location = nextLocation;
+
+                    foreach (Character target in this.characters)
+                    {
+                        if (!target.IsHumanTeam || !target.IsNormalStatus)
+                            continue;
+
+                        float reach = target.Radius + projectile.Radius;
+
+                        if (Vector2.DistanceSquared(target.Location, projectile.Location)
+                            <= reach * reach)
+                        {
+                            target.TakeDamage(projectile.Damage);
+                            remove = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (remove)
+                {
+                    this.acidProjectiles.RemoveAt(i);
+                }
+            }
+        }
+
+
         public void AddTracer(Vector2 start, Vector2 end)
         {
             this.tracers.Add(new Tracer(start, end, TracerLifetime));
@@ -558,7 +704,7 @@ namespace GameProgrammingI_FinalProject
                 }
             }
 
-            if (!this.IsGameOver)
+            if (!this.IsGameOver && this.Mission.HasStarted)
             {
                 this.Spawner.Update(dt, this.Mission.HoldoutStarted);
 
@@ -588,6 +734,18 @@ namespace GameProgrammingI_FinalProject
                 this.ShowNotice("Survivor rescued!", Color.Cyan);
             }
             this.rescuedSeen = rescued;
+
+            if (!this.Mission.HasStarted && this.Player.IsNormalStatus
+                && !this.Camp.Contains(this.Player.Location))
+            {
+                this.Mission.StartClock();
+                this.ShowNotice("Mission started! Zombies are approaching.", Color.Orange);
+            }
+
+            if (this.Mission.HasStarted && !this.IsGameOver)
+            {
+                this.UpdateAcidProjectiles(dt);
+            }
 
             this.Mission.Update(dt);
 
@@ -723,6 +881,11 @@ namespace GameProgrammingI_FinalProject
             // buildings: floor first, then walls
             this.Buildings.Draw(this.spriteBatch, this.pixel);
             this.Pickups.Draw(this.spriteBatch, this.pixel, Shapes.Circle(this.GraphicsDevice), (float)gameTime.TotalGameTime.TotalSeconds);
+            foreach (AcidProjectile projectile in this.acidProjectiles)
+            {
+                Shapes.DrawDisc(this.spriteBatch, Shapes.Circle(this.GraphicsDevice), projectile.Location, 28f, new Color(120, 235, 65) * 0.25f);
+                Shapes.DrawDisc(this.spriteBatch, Shapes.Circle(this.GraphicsDevice), projectile.Location, 14f, new Color(155, 245, 70));
+            }
 
             // arena border
             Rectangle bounds = this.Bounds;
